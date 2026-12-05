@@ -4,6 +4,7 @@ INT-01  POST /api/counts          Pi -> Data Ingestion API   (201 / 400)
 INT-03  GET  /api/recommendation  Pi -> Demand Analysis      (potential + suggested wait)
 FR-03   GET  /api/trend           historical demand per local hour
 FR-02   GET  /api/counts          read stored records back (for verification)
+        GET  /                    lists all available endpoints
 
 Run:  python -m backend.app          (listens on 0.0.0.0:5000)
 """
@@ -31,6 +32,16 @@ def create_app(db_path=None, tz_offset_hours=None):
     @app.get("/api/health")
     def health():
         return jsonify({"status": "ok"})
+
+    # ---------- root: list the endpoints (fixes the 404 on "/") ----------
+    @app.get("/")
+    def index():
+        endpoints = sorted(
+            f"{','.join(sorted(rule.methods - {'HEAD', 'OPTIONS'}))} {rule.rule}"
+            for rule in app.url_map.iter_rules()
+            if rule.endpoint != "static"
+        )
+        return jsonify({"service": "bus-stop-demand API", "endpoints": endpoints})
 
     # ---------- INT-01 ----------
     @app.post("/api/counts")
