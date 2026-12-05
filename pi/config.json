@@ -1,0 +1,11 @@
+{
+  "stop_id": "STOP-A",
+  "backend_url": "http://192.168.1.10:5000",
+  "serial_port": "/dev/ttyACM0",
+  "baud": 9600,
+  "detector": "yolo",
+  "min_confidence": 0.4,
+  "smoothing_frames": 3,
+  "heartbeat_seconds": 300,
+  "roi": [[0.05, 0.35], [0.95, 0.35], [0.95, 0.98], [0.05, 0.98]]
+}
