@@ -1,0 +1,129 @@
+"""Flask backend: Data Ingestion API + trend + recommendation endpoints.
+
+INT-01  POST /api/counts          Pi -> Data Ingestion API   (201 / 400)
+INT-03  GET  /api/recommendation  Pi -> Demand Analysis      (potential + suggested wait)
+FR-03   GET  /api/trend           historical demand per local hour
+FR-02   GET  /api/counts          read stored records back (for verification)
+
+Run:  python -m backend.app          (listens on 0.0.0.0:5000)
+"""
+import os
+from datetime import datetime, timedelta, timezone
+
+from flask import Flask, jsonify, request
+
+from . import db, recommend
+
+
+def create_app(db_path=None, tz_offset_hours=None):
+    app = Flask(__name__)
+    app.config["DB_PATH"] = str(db_path or os.environ.get("BUS_DB") or db.DEFAULT_DB)
+    app.config["TZ_OFFSET"] = (
+        tz_offset_hours
+        if tz_offset_hours is not None
+        else int(os.environ.get("TZ_OFFSET_HOURS", recommend.DEFAULT_TZ_OFFSET_HOURS))
+    )
+    db.init_db(app.config["DB_PATH"])
+
+    def bad(msg, code=400):
+        return jsonify({"error": msg}), code
+
+    @app.get("/api/health")
+    def health():
+        return jsonify({"status": "ok"})
+
+    # ---------- INT-01 ----------
+    @app.post("/api/counts")
+    def post_count():
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict):
+            return bad("body must be a JSON object")
+
+        stop_id = data.get("stop_id")
+        if not isinstance(stop_id, str) or not stop_id.strip() or len(stop_id) > 64:
+            return bad("stop_id must be a non-empty string (max 64 chars)")
+
+        count = data.get("count")
+        # bool is a subclass of int in Python, so reject it explicitly
+        if isinstance(count, bool) or not isinstance(count, int) or not 0 <= count <= 100:
+            return bad("count must be an integer between 0 and 100")
+
+        try:
+            observed = recommend.parse_iso_utc(data.get("observed_at"))
+        except (ValueError, TypeError):
+            return bad("observed_at must be an ISO-8601 timestamp")
+
+        record_id = db.insert_count(
+            app.config["DB_PATH"], stop_id.strip(), count, recommend.to_iso_z(observed)
+        )
+        return jsonify({"id": record_id}), 201
+
+    # ---------- FR-02 (read back) ----------
+    @app.get("/api/counts")
+    def list_counts():
+        stop_id = request.args.get("stop_id", "").strip()
+        if not stop_id:
+            return bad("stop_id is required")
+        try:
+            limit = max(1, min(int(request.args.get("limit", 100)), 1000))
+        except ValueError:
+            return bad("limit must be an integer")
+        rows = db.fetch_counts(app.config["DB_PATH"], stop_id)
+        return jsonify({"stop_id": stop_id, "records": rows[-limit:]})
+
+    # ---------- FR-03 ----------
+    @app.get("/api/trend")
+    def trend():
+        stop_id = request.args.get("stop_id", "").strip()
+        if not stop_id:
+            return bad("stop_id is required")
+        try:
+            days = max(1, min(int(request.args.get("days", 7)), 90))
+        except ValueError:
+            return bad("days must be an integer")
+        since = recommend.to_iso_z(datetime.now(timezone.utc) - timedelta(days=days))
+        rows = db.fetch_counts(app.config["DB_PATH"], stop_id, since_iso=since)
+        return jsonify(
+            {
+                "stop_id": stop_id,
+                "days": days,
+                "tz_offset_hours": app.config["TZ_OFFSET"],
+                "hours": recommend.hourly_trend(rows, app.config["TZ_OFFSET"]),
+            }
+        )
+
+    # ---------- INT-03 / FR-04 ----------
+    @app.get("/api/recommendation")
+    def recommendation():
+        stop_id = request.args.get("stop_id", "").strip()
+        if not stop_id:
+            return bad("stop_id is required")
+
+        at = request.args.get("at")  # optional, used by tests/demos
+        try:
+            now = recommend.parse_iso_utc(at) if at else datetime.now(timezone.utc)
+        except ValueError:
+            return bad("at must be an ISO-8601 timestamp")
+
+        current = request.args.get("current")
+        if current is None:
+            current = db.latest_count(app.config["DB_PATH"], stop_id) or 0
+        try:
+            current = int(current)
+        except ValueError:
+            return bad("current must be an integer")
+
+        since = recommend.to_iso_z(now - timedelta(days=recommend.LOOKBACK_DAYS))
+        rows = db.fetch_counts(
+            app.config["DB_PATH"], stop_id, since_iso=since, until_iso=recommend.to_iso_z(now)
+        )
+        out = recommend.suggest(rows, now, current, app.config["TZ_OFFSET"])
+        out["stop_id"] = stop_id
+        out["current_count"] = current
+        return jsonify(out)
+
+    return app
+
+
+if __name__ == "__main__":
+    create_app().run(host="0.0.0.0", port=int(os.environ.get("PORT", 5000)))

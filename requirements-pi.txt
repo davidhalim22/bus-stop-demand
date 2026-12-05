@@ -1,0 +1,6 @@
+opencv-python>=4.8
+numpy
+requests
+pyserial
+# optional, much better accuracy than HOG:
+# ultralytics
