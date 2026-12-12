@@ -1,0 +1,89 @@
+/* ---------- Theme (light + dark) ---------- */
+:root {
+  --bg: #f3f6f8;  --card: #fff;     --ink: #16324f;  --mut: #5b6b7a;
+  --acc: #2a9d8f; --line: #dbe3ea;  --bar: #a8d8d2;  --bad: #e76f51;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0f1a24;  --card: #17262f;  --ink: #e8f0f5;
+    --mut: #93a4b3; --line: #27404f;  --bar: #2f6b66;
+  }
+}
+
+/* ---------- Base ---------- */
+* { box-sizing: border-box; }
+body {
+  margin: 0; background: var(--bg); color: var(--ink);
+  font: 16px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+h1 { margin: 0; font-size: 1.3rem; }
+h2 { margin: 0 0 8px; font-size: 1rem; }
+.mut, small { color: var(--mut); }
+[hidden] { display: none !important; }
+
+/* ---------- Layout ---------- */
+header, .row {
+  display: flex; justify-content: space-between; align-items: center;
+  gap: 8px; flex-wrap: wrap;
+}
+header { max-width: 760px; margin: 0 auto; padding: 14px 12px; }
+main {
+  max-width: 760px; margin: 0 auto; padding: 0 12px 28px;
+  display: grid; gap: 12px;
+}
+.card {
+  background: var(--card); border: 1px solid var(--line);
+  border-radius: 14px; padding: 14px;
+}
+.grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+
+/* ---------- Stat numbers ---------- */
+.stat b { display: block; font-size: 2rem; line-height: 1.15; }
+.stat span { font-size: .78rem; color: var(--mut); }
+
+/* ---------- Buttons, select, segmented control ---------- */
+button, select {
+  font: inherit; color: inherit; background: var(--card);
+  border: 1px solid var(--line); border-radius: 10px;
+  padding: 8px 12px; cursor: pointer;
+}
+button:hover { border-color: var(--acc); }
+button.on, button.pri { background: var(--acc); border-color: var(--acc); color: #fff; }
+.seg { display: flex; }
+.seg button { border-radius: 0; margin-left: -1px; }
+.seg button:first-child { border-radius: 10px 0 0 10px; margin: 0; }
+.seg button:last-child  { border-radius: 0 10px 10px 0; }
+
+/* ---------- Online / offline pill ---------- */
+.pill {
+  display: flex; align-items: center; gap: 6px; font-size: .85rem;
+  padding: 5px 10px; border-radius: 99px;
+  border: 1px solid var(--line); background: var(--card);
+}
+.pill i { width: 9px; height: 9px; border-radius: 50%; background: var(--bad); }
+.pill.on i { background: var(--acc); animation: pulse 1.6s infinite; }
+@keyframes pulse { 50% { opacity: .35; } }
+
+/* ---------- LCD replica ---------- */
+pre { margin: 0; }
+.lcd {
+  display: inline-block; min-width: 17ch; padding: 10px 14px; border-radius: 8px;
+  background: #1d3b2a; color: #b9f5c8; white-space: pre;
+  font: 1.25rem/1.35 ui-monospace, Consolas, monospace;
+}
+
+/* ---------- Chart ---------- */
+svg { width: 100%; height: auto; display: block; }
+svg text { fill: var(--mut); font-size: 10px; }
+.b { fill: var(--bar); }
+.b.now { fill: var(--acc); }
+.b.sel { stroke: var(--ink); stroke-width: 2; }
+.hit { fill: transparent; cursor: pointer; }
+
+/* ---------- Table + slider ---------- */
+table { width: 100%; border-collapse: collapse; }
+td, th {
+  text-align: left; padding: 5px 4px;
+  border-bottom: 1px solid var(--line); font-size: .9rem;
+}
+input[type=range] { width: 100%; accent-color: var(--acc); }

@@ -76,3 +76,11 @@ def latest_count(db_path, stop_id):
         return row["count"] if row else None
     finally:
         conn.close()
+        
+
+def list_stops(db_path):
+    conn = connect(db_path)
+    try:
+        return [r["stop_id"] for r in conn.execute("SELECT DISTINCT stop_id FROM counts ORDER BY stop_id")]
+    finally:
+        conn.close()

@@ -4,14 +4,13 @@ INT-01  POST /api/counts          Pi -> Data Ingestion API   (201 / 400)
 INT-03  GET  /api/recommendation  Pi -> Demand Analysis      (potential + suggested wait)
 FR-03   GET  /api/trend           historical demand per local hour
 FR-02   GET  /api/counts          read stored records back (for verification)
-        GET  /                    lists all available endpoints
 
 Run:  python -m backend.app          (listens on 0.0.0.0:5000)
 """
 import os
 from datetime import datetime, timedelta, timezone
 
-from flask import Flask, jsonify, request
+from flask import Flask, jsonify, request, send_from_directory
 
 from . import db, recommend
 
@@ -29,19 +28,34 @@ def create_app(db_path=None, tz_offset_hours=None):
     def bad(msg, code=400):
         return jsonify({"error": msg}), code
 
+    @app.get("/")
+    def dashboard():
+        return send_from_directory(os.path.join(app.root_path, "static"), "dashboard.html")
+
+    @app.get("/api/stops")
+    def stops():
+        return jsonify({"stops": db.list_stops(app.config["DB_PATH"])})
+
+    @app.get("/links")
+    def home():
+        links = [
+            ("/api/health", "health check"),
+            ("/api/counts?stop_id=STOP-A", "stored records, STOP-A (FR-02)"),
+            ("/api/trend?stop_id=STOP-A&days=7", "hourly demand trend, STOP-A (FR-03)"),
+            ("/api/recommendation?stop_id=STOP-A", "potential passengers + suggested wait, STOP-A (FR-04)"),
+            ("/api/recommendation?stop_id=STOP-B&current=3", "same for STOP-B with 3 people waiting"),
+        ]
+        items = "".join(f'<li><a href="{u}">{u}</a> - {d}</li>' for u, d in links)
+        return (
+            "<h2>Smart Bus Stop backend is running</h2>"
+            "<p>This is an API. Try:</p><ul>" + items + "</ul>"
+            "<p>Data is only there for STOP-A / STOP-B after "
+            "<code>python -m backend.seed_demo</code>, or once the Pi sends records.</p>"
+        )
+
     @app.get("/api/health")
     def health():
         return jsonify({"status": "ok"})
-
-    # ---------- root: list the endpoints (fixes the 404 on "/") ----------
-    @app.get("/")
-    def index():
-        endpoints = sorted(
-            f"{','.join(sorted(rule.methods - {'HEAD', 'OPTIONS'}))} {rule.rule}"
-            for rule in app.url_map.iter_rules()
-            if rule.endpoint != "static"
-        )
-        return jsonify({"service": "bus-stop-demand API", "endpoints": endpoints})
 
     # ---------- INT-01 ----------
     @app.post("/api/counts")

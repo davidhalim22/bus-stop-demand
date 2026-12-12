@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Smart Bus Stop - Demand Dashboard</title>
+  <link rel="stylesheet" href="/static/css/dashboard.css">
+</head>
+<body>
+
+  <header>
+    <div>
+      <h1>Smart Bus Stop</h1>
+      <small>Passenger demand dashboard · Team IDF</small>
+    </div>
+    <div class="pill" id="st"><i></i><span>connecting...</span></div>
+  </header>
+
+  <main>
+    <!-- 1. Controls: which stop, how much history -->
+    <div class="row">
+      <label>Stop <select id="stop"></select></label>
+      <div class="seg" id="days">
+        <button data-d="1">1 day</button>
+        <button data-d="7" class="on">7 days</button>
+        <button data-d="14">14 days</button>
+        <button data-d="28">28 days</button>
+      </div>
+    </div>
+
+    <!-- 2. The three numbers (live, or what-if) -->
+    <section class="card">
+      <div class="row">
+        <h2 id="ctx">Live</h2>
+        <button id="try">Try what-if</button>
+      </div>
+      <div class="grid">
+        <div class="stat"><b id="n">-</b><span>people now</span></div>
+        <div class="stat"><b id="p">-</b><span>potential passengers</span></div>
+        <div class="stat"><b id="w">-</b><span>suggested wait</span></div>
+      </div>
+      <p class="mut" id="note"></p>
+      <div id="wi" hidden>
+        <label>People waiting: <b id="pv">0</b>
+          <input id="pr" type="range" min="0" max="30" value="0">
+        </label>
+        <p><button id="back" class="pri">Back to live</button></p>
+      </div>
+    </section>
+
+    <!-- 3. Replica of the physical LCD -->
+    <section class="card">
+      <h2>LCD at the stop (what the driver sees)</h2>
+      <pre class="lcd" id="lcd" aria-live="polite"></pre>
+    </section>
+
+    <!-- 4. Demand by hour of day -->
+    <section class="card">
+      <h2>Average people by hour of day</h2>
+      <div id="chart"></div>
+      <p class="mut" id="tip">Tap a bar to see what the system would suggest at that hour.</p>
+    </section>
+
+    <!-- 5. Recent records + camera simulator -->
+    <section class="card">
+      <div class="row">
+        <h2>Recent records</h2>
+        <div>
+          <button id="up">+ person enters</button>
+          <button id="dn">- person leaves</button>
+        </div>
+      </div>
+      <small>These buttons simulate the camera and store a real record.</small>
+      <table>
+        <thead><tr><th>Time</th><th>People</th></tr></thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </section>
+  </main>
+
+  <!-- order matters: api and chart are used by dashboard -->
+  <script src="/static/js/api.js"></script>
+  <script src="/static/js/chart.js"></script>
+  <script src="/static/js/dashboard.js"></script>
+</body>
+</html>
