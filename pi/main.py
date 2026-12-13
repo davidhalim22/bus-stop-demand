@@ -7,8 +7,8 @@ background: flush queue, fetch potential passengers + suggested wait (INT-03), r
 
 Examples
   python -m pi.main --source 0 --show --no-serial --offline     # laptop webcam test
-  python -m pi.main --source demo.mp4 --show --no-serial --offline
-  python -m pi.main                                             # real run on the Pi
+  python -m pi.main --source 0 --no-serial --offline --stream   # + live video for the dashboard
+  python -m pi.main --stream                                    # real run on the Pi
 """
 import argparse
 import json
@@ -20,6 +20,7 @@ import numpy as np
 from .counter import OccupancyCounter
 from .detector import make_detector
 from .display import ArduinoDisplay
+from .stream import FrameHub, annotate, serve
 from .uplink import Uplink
 
 
@@ -28,6 +29,8 @@ def parse_args():
     p.add_argument("--config", default="pi/config.json")
     p.add_argument("--source", default="0", help="camera index (0,1..) or video file path")
     p.add_argument("--show", action="store_true", help="show debug window with ROI + boxes")
+    p.add_argument("--stream", action="store_true", help="serve live annotated video for the dashboard")
+    p.add_argument("--stream-port", type=int, default=8081)
     p.add_argument("--no-serial", action="store_true", help="print LCD text instead of using Arduino")
     p.add_argument("--offline", action="store_true", help="do not talk to the backend")
     return p.parse_args()
@@ -46,6 +49,11 @@ def main():
     detector = make_detector(cfg["detector"], cfg["min_confidence"])
     counter = OccupancyCounter(cfg["roi"], window=cfg["smoothing_frames"])
     display = ArduinoDisplay(cfg["serial_port"], cfg["baud"], enabled=not args.no_serial)
+
+    hub = FrameHub() if args.stream else None
+    if hub:
+        serve(hub, args.stream_port)
+        print(f"[stream] live video on port {args.stream_port} (opt-in, local network only, nothing saved)")
 
     state = {"potential": None, "wait": None}
 
@@ -88,17 +96,16 @@ def main():
                 uplink.submit(counter.stable)  # periodic record keeps the history time-balanced
                 last_heartbeat = time.time()
 
-            if args.show:
-                poly = [(int(x * w), int(y * h)) for x, y in cfg["roi"]]
-                cv2.polylines(frame, [np.array(poly)], True, (0, 255, 0), 2)
-                for (x, y, bw, bh, c) in boxes:
-                    cv2.rectangle(frame, (x, y), (x + bw, y + bh), (255, 120, 0), 2)
-                    cv2.circle(frame, (int(x + bw / 2), y + bh), 4, (0, 0, 255), -1)
-                cv2.putText(frame, f"in area: {raw}  stable: {counter.stable}", (10, 30),
-                            cv2.FONT_HERSHEY_SIMPLEX, 0.9, (0, 255, 255), 2)
-                cv2.imshow("bus stop", frame)
-                if cv2.waitKey(1) & 0xFF == ord("q"):
-                    break
+            streaming = hub is not None and hub.viewers > 0   # only draw/encode when someone watches
+            if args.show or streaming:
+                shown = annotate(frame, cfg["roi"], boxes, raw, counter.stable)
+                if streaming:
+                    private = annotate(np.zeros_like(frame), cfg["roi"], boxes, raw, counter.stable)
+                    hub.publish(shown, private)
+                if args.show:
+                    cv2.imshow("bus stop", shown)
+                    if cv2.waitKey(1) & 0xFF == ord("q"):
+                        break
     except KeyboardInterrupt:
         pass
     finally:

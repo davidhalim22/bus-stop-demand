@@ -54,14 +54,31 @@
       <pre class="lcd" id="lcd" aria-live="polite"></pre>
     </section>
 
-    <!-- 4. Demand by hour of day -->
+    <!-- 4. Live camera (needs: python -m pi.main --stream) -->
+    <section class="card">
+      <div class="row">
+        <h2>Live camera</h2>
+        <button id="cam-toggle" class="pri">Start camera view</button>
+      </div>
+      <div class="row">
+        <div class="seg" id="cam-view">
+          <button data-v="camera" class="on">Camera</button>
+          <button data-v="boxes">Privacy (boxes only)</button>
+        </div>
+        <input id="cam-url" type="text" aria-label="Camera stream address">
+      </div>
+      <img id="cam-img" alt="Live camera with detections" hidden>
+      <p class="mut" id="cam-msg"></p>
+    </section>
+
+    <!-- 5. Demand by hour of day -->
     <section class="card">
       <h2>Average people by hour of day</h2>
       <div id="chart"></div>
       <p class="mut" id="tip">Tap a bar to see what the system would suggest at that hour.</p>
     </section>
 
-    <!-- 5. Recent records + camera simulator -->
+    <!-- 6. Recent records + camera simulator -->
     <section class="card">
       <div class="row">
         <h2>Recent records</h2>
@@ -82,5 +99,6 @@
   <script src="/static/js/api.js"></script>
   <script src="/static/js/chart.js"></script>
   <script src="/static/js/dashboard.js"></script>
+  <script src="/static/js/camera.js"></script>
 </body>
 </html>

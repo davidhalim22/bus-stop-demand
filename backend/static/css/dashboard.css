@@ -87,3 +87,10 @@ td, th {
   border-bottom: 1px solid var(--line); font-size: .9rem;
 }
 input[type=range] { width: 100%; accent-color: var(--acc); }
+
+/* ---------- Live camera ---------- */
+#cam-img { display: block; width: 100%; margin-top: 10px; border-radius: 10px; background: #000; }
+#cam-url {
+  flex: 1; min-width: 14ch; font: inherit; color: inherit; background: var(--card);
+  border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px;
+}
