@@ -3,6 +3,7 @@
 
   Receives one line from the Raspberry Pi over USB serial (9600 baud):
       DISP,<current>,<potential>,<wait_min>\n    e.g. DISP,12,5,3  or  DISP,12,NA,NA
+      WAIT,<current>,<potential>,<seconds>\n     e.g. WAIT,12,4,239 or WAIT,12,4,0
   and shows it on a 16x2 I2C LCD:
       Now:12 Soon:+5
       Wait: 3 min
@@ -29,6 +30,7 @@ bool overflow = false;
 bool lcdAvailable = true;
 bool invalidInput = false;
 bool haveValues = false;
+bool countdown = false;
 long lastCurrent, lastPotential, lastWait;
 unsigned long lastBlink = 0;
 bool ledOn = true;
@@ -66,7 +68,9 @@ void showValues(long current, long potential, long waitMin) {
   else if (current == 100 && potential == 100)
     snprintf(row0, sizeof(row0), "Now:100 Soon+100");
   else snprintf(row0, sizeof(row0), "Now:%ld Soon:%s", current, pot);
-  snprintf(row1, sizeof(row1), "Wait: %s", wait);
+  if (!countdown) snprintf(row1, sizeof(row1), "Wait: %s", wait);
+  else if (waitMin == 0) strcpy(row1, "Wait complete");
+  else snprintf(row1, sizeof(row1), "Wait: %02ld:%02ld", waitMin / 60, waitMin % 60);
 
   printRow(0, row0);
   printRow(1, row1);
@@ -105,17 +109,21 @@ bool handleLine(char* line) {
     return false;
   char* save;
   char* cmd = strtok_r(line, ",", &save);
-  if (cmd == NULL || strcmp(cmd, "DISP") != 0) return false;
+  if (cmd == NULL) return false;
+  bool timed = strcmp(cmd, "WAIT") == 0;
+  if (!timed && strcmp(cmd, "DISP") != 0) return false;
 
   long current, potential, waitMin;
   if (!parseField(strtok_r(NULL, ",", &save), 0, 100, current))    return false;
   if (!parseField(strtok_r(NULL, ",", &save), 0, 100, potential))  return false;
-  if (!parseField(strtok_r(NULL, ",", &save), 0, 99,  waitMin))    return false;
+  if (!parseField(strtok_r(NULL, ",", &save), 0, timed ? 300 : 99, waitMin)) return false;
+  if (timed && waitMin == NA_VALUE) return false;
   if (strtok_r(NULL, ",", &save) != NULL) return false;            // too many fields
 
   lastCurrent = current;
   lastPotential = potential;
   lastWait = waitMin;
+  countdown = timed;
   haveValues = true;
   if (lcdAvailable) showValues(current, potential, waitMin);
   return true;

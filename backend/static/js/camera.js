@@ -17,7 +17,7 @@ const Camera = (() => {
     img.hidden = false;
     img.src = `${base()}/video?view=${view()}&t=${Date.now()}`;   // t= avoids a cached stream
     toggle.textContent = 'Stop camera view';
-    msg.textContent = 'The teal outline marks the counting area. Green boxes qualify for counting. Orange boxes are outside the area or uncertain. The count updates after confirmation.';
+    msg.textContent = 'The blue arrow marks the boarding side. Walk toward it until the green dot passes the dashed line, then leave the frame. Orange boxes are outside the area or uncertain.';
   }
 
   function stop() {

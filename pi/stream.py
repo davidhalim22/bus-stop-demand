@@ -13,17 +13,28 @@ from urllib.parse import parse_qs, urlparse
 import cv2
 import numpy as np
 
-from .counter import counting_point, point_in_polygon
+from .counter import EDGE_FRACTION, counting_point, point_in_polygon
 
 GREEN, ORANGE, TEAL = (80, 200, 80), (0, 140, 255), (143, 157, 42)   # BGR colours
 
 
-def annotate(base, roi, boxes, raw, stable, anchor="feet", min_confidence=0):
+def annotate(base, roi, boxes, raw, stable, anchor="feet", min_confidence=0, boarding_side=None):
     """Draw the waiting area, every detection and the counts on a copy of `base`."""
     img = base.copy()
     h, w = img.shape[:2]
     poly = [(min(int(x * w), w - 1), min(int(y * h), h - 1)) for x, y in roi]
     cv2.polylines(img, [np.array(poly)], True, TEAL, 2)
+    if boarding_side in ("left", "right"):
+        # Same band as the tracker's exit test, also visible in boxes-only mode.
+        xs, ys = zip(*poly)
+        edge = min(xs) if boarding_side == "left" else max(xs)
+        sign = 1 if boarding_side == "left" else -1
+        gate = edge + sign * round((max(xs) - min(xs)) * EDGE_FRACTION)
+        blue = (255, 190, 70)
+        for y in range(min(ys), max(ys), 20):
+            cv2.line(img, (gate, y), (gate, min(y + 10, max(ys))), blue, 2)
+        mid = (min(ys) + max(ys)) // 2
+        cv2.arrowedLine(img, (gate, mid), (edge + sign * 6, mid), blue, 3, tipLength=0.2)
     for (x, y, bw, bh, conf) in boxes:
         px, py = counting_point(x, y, bw, bh, anchor)
         counted = conf >= min_confidence and point_in_polygon(px / w, py / h, roi)

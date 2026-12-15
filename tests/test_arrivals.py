@@ -23,14 +23,14 @@ class ArrivalTests(unittest.TestCase):
         self.app.config.update(TARGET_PASSENGERS=4, MAX_WAIT_MIN=10, MIN_OBSERVATION_MINUTES=10)
         self.client = self.app.test_client()
 
-    def rec(self):
+    def rec(self, at=AT):
         return self.client.get("/api/recommendation", query_string=dict(
-            stop_id="A", at=AT, current=12)).get_json()
+            stop_id="A", at=at, current=12)).get_json()
 
     def post(self, **updates):
         return self.client.post("/api/counts", json={**RECORD, **updates})
 
-    def test_rate_normal_and_capped(self):
+    def test_same_rate_with_different_forecast_windows(self):
         self.assertEqual(self.post().status_code, 201)
         self.post(stop_id="B", entries=10)
         self.post(observed_at="2026-12-14T03:20:00Z", entries=10)
@@ -41,9 +41,21 @@ class ArrivalTests(unittest.TestCase):
         self.assertEqual(normal["suggested_wait_min"], 8)
         self.app.config["MAX_WAIT_MIN"] = 5
         capped = self.rec()
-        self.assertEqual(capped["suggested_wait_min"], 5)
+        self.assertEqual(capped["suggested_wait_min"], 3)
         self.assertEqual(capped["expected_arrivals"], 2.5)
         self.assertEqual(capped["potential_passengers"], 2)
+
+    def test_what_if_wait_tracks_potential_by_hour(self):
+        self.app.config["MAX_WAIT_MIN"] = 5
+        # Each hour has ten minutes of observations at the same stop.
+        cases = [(1, 0, 0), (3, 1, 2), (5, 2, 3), (7, 3, 4), (8, 4, 5), (12, 4, 4)]
+        for hour, (entries, potential, wait) in enumerate(cases, start=1):
+            with self.subTest(entries=entries):
+                self.post(observed_at=f"2026-12-14T{hour:02}:20:00Z", entries=entries, exits=entries)
+                rec = self.rec(at=f"2026-12-15T{hour:02}:30:00Z")
+                self.assertEqual(rec["hour_local"], hour + 7)
+                self.assertEqual(rec["potential_passengers"], potential)
+                self.assertEqual(rec["suggested_wait_min"], wait)
 
     def test_no_positive_rate_or_too_little_observation(self):
         for _ in range(10):

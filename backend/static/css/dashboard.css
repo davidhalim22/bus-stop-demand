@@ -48,7 +48,9 @@ button, select {
   padding: 8px 12px; cursor: pointer;
 }
 button:hover { border-color: var(--acc); }
-button.on, button.pri { background: var(--acc); border-color: var(--acc); color: #fff; }
+button.on, button.pri { background: #116b63; border-color: #116b63; color: #fff; }
+button:disabled { cursor: not-allowed; opacity: .55; border-color: var(--line); }
+button:focus-visible { outline: 3px solid var(--acc); outline-offset: 3px; }
 .seg { display: flex; }
 .seg button { border-radius: 0; margin-left: -1px; }
 .seg button:first-child { border-radius: 10px 0 0 10px; margin: 0; }
@@ -64,7 +66,52 @@ button.on, button.pri { background: var(--acc); border-color: var(--acc); color:
 .pill.on i { background: var(--acc); animation: pulse 1.6s infinite; }
 @keyframes pulse { 50% { opacity: .35; } }
 
-/* ---------- LCD replica ---------- */
+/* ---------- Driver controls and stop display ---------- */
+.driver { padding: 18px; }
+.driver h2 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 1.12rem; }
+.driver h2 svg { width: 22px; height: 22px; }
+.phase { color: var(--mut); font-size: .85rem; font-weight: 600; }
+.driver[data-phase="waiting"] .phase { color: #17786d; }
+.driver[data-phase="eligible"] .phase { color: #a35400; }
+.driver-grid {
+  margin-top: 16px; display: grid; grid-template-columns: auto 1fr;
+  align-items: end; gap: 24px;
+}
+.display-label { margin-bottom: 5px; font-size: .82rem; color: var(--mut); }
+.session { padding-bottom: 2px; }
+.session b { font-size: .9rem; font-weight: 600; }
+#timer { font-size: 2rem; line-height: 1; letter-spacing: -.04em; }
+.track { height: 6px; border-radius: 5px; margin: 10px 0; background: var(--line); overflow: hidden; }
+#time-left { background: var(--acc); height: 100%; width: 0; transition: width .2s; }
+.indicators, #timer { font-variant-numeric: tabular-nums; }
+.indicators { font-size: .82rem; color: var(--mut); }
+.boarding { margin-top: 16px; padding: 12px 0; border-block: 1px solid var(--line); font-size: .9rem; }
+.boarding b { font-weight: 600; }
+.boarding button { padding: 7px 14px; font-weight: 600; }
+.boarding-total { display: flex; gap: 8px; align-items: center; }
+#boarded { font-size: 1.4rem; font-variant-numeric: tabular-nums; }
+#boarding-note { margin: 6px 0 0; font-size: .83rem; }
+#driver-note, #driver-error { font-size: .88rem; margin: 14px 0; }
+#driver-error { color: #ad3222; margin-bottom: 0; }
+.driver-actions { display: grid; grid-template-columns: repeat(3,1fr); gap: 8px; }
+.driver-actions button { font-size: .92rem; font-weight: 600; min-height: 44px; padding: 8px; }
+#arrive:disabled { background: var(--card); color: var(--ink); }
+#end-early:enabled { background: #ffd890; border-color: #dfa044; color: #512800; }
+#depart:enabled { background: #116b63; border-color: #116b63; color: white; }
+.driver-actions button:enabled:hover { filter: brightness(.93); }
+@media (prefers-color-scheme: dark) {
+  .driver[data-phase="waiting"] .phase { color: #72dcc4; }
+  .driver[data-phase="eligible"] .phase { color: #ffce8c; }
+  #driver-error { color: #ffb4a7; }
+}
+@media (max-width: 600px) {
+  .driver-grid { grid-template-columns: 1fr; gap: 14px; }
+  .driver { padding: 14px; }
+  .driver-actions button { font-size: .86rem; padding: 6px; }
+  .boarding button { padding: 7px 9px; }
+  .boarding > .row { align-items: flex-end; }
+  .boarding > .row > .row { flex-direction: column; align-items: flex-start; }
+}
 pre { margin: 0; }
 .lcd {
   display: inline-block; min-width: 17ch; padding: 10px 14px; border-radius: 8px;
@@ -85,6 +132,11 @@ table { width: 100%; border-collapse: collapse; }
 td, th {
   text-align: left; padding: 5px 4px;
   border-bottom: 1px solid var(--line); font-size: .9rem;
+}
+.directions { color: var(--mut); font-size: .85em; white-space: nowrap; }
+@media (max-width: 480px) {
+  td, th { font-size: .8rem; padding: 5px 2px; }
+  .directions { display: block; }
 }
 input[type=range] { width: 100%; accent-color: var(--acc); }
 

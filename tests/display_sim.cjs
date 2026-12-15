@@ -88,4 +88,13 @@ for (const line of ['DISP,12,4,8,', 'DISP,101,4,8', 'DISP,0,-1,1', 'X'.repeat(50
 }
 send('DISP,100,100,99', 'ACK', 'Now:100 Soon+100', 'Wait: 99 min');
 send('DISP,0,NA,NA\r', 'ACK', 'Now:0 Soon:NA', 'Wait: NA');
+send('WAIT,1,4,300', 'ACK', 'Now:1 Soon:+4', 'Wait: 05:00');
+send('WAIT,2,4,239', 'ACK', 'Now:2 Soon:+4', 'Wait: 03:59');
+send('WAIT,2,4,301', 'ERR');
+send('WAIT,2,4,NA', 'ERR');
+send('LCD_OFF', 'ACK\nSTATUS LCD_OFF');
+send('WAIT,1,4,1', 'ACK');
+send('LCD_ON', 'ACK\nSTATUS LCD_ON', 'Now:1 Soon:+4', 'Wait: 00:01');
+send('WAIT,1,4,0', 'ACK', 'Now:1 Soon:+4', 'Wait complete');
+send('DISP,1,4,3', 'ACK', 'Now:1 Soon:+4', 'Wait: 3 min');
 console.log('Uno simulation passed RT-01 to RT-05, LCD data, overflow, NA and bounds.');

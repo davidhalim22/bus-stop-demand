@@ -27,7 +27,7 @@ class TrackingTests(unittest.TestCase):
         group = [box(x) for x in (35, 45, 55, 65)]
         self.assertEqual(self.steady(group + [box(18)]), Movement(4, 0, 0))
         self.assertEqual(self.steady(group + [box(22)]), Movement(5, 1, 0))
-        self.assertEqual(self.steady(group + [box(18)]), Movement(4, 0, 1))
+        self.assertEqual(self.steady(group + [box(18)]), Movement(4, 0, 1, left_exits=1))
 
     def test_full_camera_includes_people_cut_off_at_frame_edges(self):
         full = [[0, 0], [1, 0], [1, 1], [0, 1]]
@@ -51,7 +51,51 @@ class TrackingTests(unittest.TestCase):
 
     def test_opposite_crossings_are_not_cancelled(self):
         self.steady([box(18), box(78)])
-        self.assertEqual(self.steady([box(82), box(22)]), Movement(1, 1, 1))
+        self.assertEqual(self.steady([box(82), box(22)]), Movement(1, 1, 1, right_exits=1))
+
+    def test_whole_frame_opposite_exits_wait_for_confirmation(self):
+        self.tracker = PassengerTracker([(0, 0), (1, 0), (1, 1), (0, 1)], anchor="center")
+        self.assertEqual(self.steady([box(40), box(60)]), Movement(2, 0, 0))
+        for x in (30, 20, 10):
+            self.assertIsNone(self.tracker.observe([box(x), box(100-x)], 100, 100))
+        self.assertIsNone(self.tracker.observe([], 100, 100))
+        self.assertIsNone(self.tracker.observe([box(8), box(92)], 100, 100))
+        self.assertEqual(self.steady([]), Movement(0, 0, 2, left_exits=1, right_exits=1))
+        self.assertIsNone(self.steady([]))
+
+    def test_direction_requires_recent_outward_motion_at_the_edge(self):
+        for path in ([50, 40, 30], [10, 10, 10], [22, 12, 6, 15], [93, 88, 81],
+                     [30, 20, 10] + [10] * 10):
+            with self.subTest(path=path):
+                self.tracker = PassengerTracker([(0, 0), (1, 0), (1, 1), (0, 1)], anchor="center")
+                self.steady([box(path[0])])
+                for x in path[1:]:
+                    self.tracker.observe([box(x)], 100, 100)
+                self.assertEqual(self.steady([]), Movement(0, 0, 1))
+
+    def test_vertical_movement_near_edge_is_an_ordinary_exit(self):
+        self.tracker = PassengerTracker([(0, 0), (1, 0), (1, 1), (0, 1)], anchor="center")
+        self.steady([box(15)])
+        self.tracker.observe([(7, 42, 4, 20, 0.9)], 100, 100)
+        self.assertEqual(self.steady([]), Movement(0, 0, 1))
+
+    def test_camera_outage_does_not_turn_stale_motion_into_boarding(self):
+        self.tracker = PassengerTracker([(0, 0), (1, 0), (1, 1), (0, 1)], anchor="center")
+        self.steady([box(25)])
+        self.tracker.observe([box(13)], 100, 100)
+        self.tracker.reject("camera unavailable")
+        self.assertEqual(self.steady([]), Movement(0, 0, 1))
+
+    def test_directional_wait_starts_at_first_sighting_and_skips_startup_occupants(self):
+        tracker = PassengerTracker([(0, 0), (1, 0), (1, 1), (0, 1)], anchor="center")
+        positions = [30, 30, 30, 20, 10, None, None, None,
+                     30, None, 30, 30, 30, 20, 10, None, None, None]
+        exits = []
+        for second, x in enumerate(positions):
+            event = tracker.observe([] if x is None else [box(x)], 100, 100, captured_at=second)
+            if event and event.exits:
+                exits.append((event.left_exits, event.left_wait_ms))
+        self.assertEqual(exits, [(1, ()), (1, (9000,))])
 
     def test_weak_and_ambiguous_detections_do_not_count_as_exits(self):
         self.steady([box(40), box(60)])

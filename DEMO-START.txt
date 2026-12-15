@@ -1,12 +1,28 @@
 BUS STOP DEMO   |   Raspberry Pi 4 and Windows laptop
 
-COPY THE CAMERA UPDATE ONCE
+UPDATE THE DRIVER CONTROLS AND NEW PASSENGER COUNT ONCE
 
-Stop the running Pi program with Ctrl+C. In Windows PowerShell run this
-single command. It replaces the Pi code and config with the laptop copy.
-Enter your Pi password in PowerShell and wait for the transfer to finish.
+Stop the camera and laptop backend with Ctrl+C in their respective terminals.
+When the Pi is on and connected, run these lines in the laptop PowerShell
+window that shows PS C:\Users\user> or another PS prompt. Keep your
+admin@raspberrypi terminal for Pi commands.
+Use your Pi password only in PowerShell. This keeps the Pi config and model.
 
-   scp -r -o HostKeyAlias=raspberrypi.local "$HOME\Downloads\bus-stop-demand\pi" admin@192.168.1.9:bus-stop-demand/
+   Set-Location "$HOME\Downloads\bus-stop-demand"
+   scp -o HostKeyAlias=raspberrypi.local -o BindAddress=192.168.1.10 pi/main.py pi/counter.py pi/stream.py pi/uplink.py pi/display.py pi/wait.py admin@192.168.1.9:bus-stop-demand/pi/
+
+Restart both programs using section B below. Press Ctrl+Shift+R in the
+dashboard tab to refresh it. The boarding update needs no Arduino changes.
+If the countdown already works, skip the next two paragraphs.
+
+For the physical LCD to show seconds and "Wait complete", upload the updated
+arduino/display/display.ino to the Uno once. The old sketch continues to show
+rounded minutes and reaches 0 min. You can try the dashboard with either version.
+
+With one USB port, shut down the Pi before swapping the adapter for the Uno.
+Plug the Uno directly into the laptop. Open the sketch in Arduino IDE, select
+Arduino Uno and its USB port, then click Upload. After the upload completes,
+reconnect the Uno to the Pi, reconnect the USB Ethernet adapter and start below.
 
 START EACH TIME
 
@@ -16,7 +32,7 @@ START EACH TIME
 
 2. In Windows PowerShell, sign in with your Pi password.
 
-   ssh -o HostKeyAlias=raspberrypi.local admin@192.168.1.9
+   ssh -b 192.168.1.10 -o HostKeyAlias=raspberrypi.local admin@192.168.1.9
 
 3. When you see admin@raspberrypi, run this on the Pi.
 
@@ -54,11 +70,19 @@ these once in a second Windows PowerShell window with internet access.
    python -m venv .venv
    .\.venv\Scripts\python.exe -m pip install -r requirements-backend.txt
 
-Each full demo
-In a separate laptop PowerShell window, run these and leave it open.
+Choose ONE database in a separate laptop PowerShell window. Leave it open.
+Use demo.db with full-demo-queue.json for your real records.
 
    Set-Location "$HOME\Downloads\bus-stop-demand"
    $env:BUS_DB = "demo.db"
+   .\.venv\Scripts\python.exe -m backend.app
+
+For the presentation with simulated history, use this block INSTEAD.
+The laptop already has presentation.db. The seed step is only for a new file.
+
+   Set-Location "$HOME\Downloads\bus-stop-demand"
+   if (!(Test-Path .\presentation.db)) { .\.venv\Scripts\python.exe -m backend.seed_demo presentation.db }
+   $env:BUS_DB = "presentation.db"
    .\.venv\Scripts\python.exe -m backend.app
 
 On the Pi, check that the laptop responds. Expect a status of ok.
@@ -70,10 +94,53 @@ the laptop over Ethernet, even with Wi-Fi off.
 
    python3 -m pi.main --source 0 --stream --allow-camera --queue-path full-demo-queue.json
 
+For presentation.db use a separate queue INSTEAD.
+
+   python3 -m pi.main --source 0 --stream --allow-camera --queue-path presentation-queue.json
+
 Open http://localhost:5000 on the laptop. Select STOP-A. In Live camera,
 enter http://192.168.1.9:8081 and choose Camera, then Start camera view.
 If you still see HOG or YOLO, check that you copied the updated pi folder
 including config.json and models, then restart the Pi program.
+
+BOARDING TEST
+
+1. Use STOP-A. If you see What-if, click Back to live. Wait for Pi connected.
+   Under Driver controls, choose Left or Right as seen on the camera image.
+   Right is the default. A blue arrow appears on that side after the next sync.
+2. Press Bus arrived. The Boarded total starts at 0. Start near the middle of
+   the image. Wait for the count to settle. Walk through the dashed line in
+   the direction of the arrow and fully out of view. Stay out for three clear
+   frames. Boarded should increase by one.
+3. Return to the middle, wait for detection, then walk out the opposite side.
+   People now should decrease again. Boarded should stay the same. In Recent
+   records, arrows show which way people left. A dash means no boarding data.
+4. You can switch sides during the same bus visit. Earlier boardings stay
+   counted. The choice is saved for this stop in the current database.
+5. Even after Wait complete, boarding continues until you press Bus departed.
+   If the button is grey, let the wait finish or use End wait early when
+   available. The next bus starts at zero.
+
+DRIVER TEST
+
+1. Choose Back to live if needed. If an old bus shows Wait complete, press
+   Bus departed. Wait for Pi connected and a positive suggested wait.
+   With zero minutes or no recommendation, Bus arrived goes straight to
+   Wait complete and there is no countdown to end early.
+2. Stand in view before pressing Bus arrived. Leave through the blue arrow.
+   Total boarded should show 1 and New arrivals who boarded should show 0 / 4.
+   Walk back in, wait for confirmation, then leave through the arrow. Once
+   out, wait for the count to settle. This adds one toward the target. Repeat
+   for four new visits in total. Check that Total boarded shows 5 and that
+   the target shows 4 / 4. End wait early turns amber and the clock keeps
+   running. The camera counts visits, so one person can simulate four.
+   Leaving the other way or using the snapshot buttons adds nothing.
+3. Choose End wait early or let the clock run out. Tap Bus departed to reset.
+4. For the other test, start a new wait longer than two minutes. Keep the
+   camera running. With no new arrivals for two minutes and nobody waiting,
+   End wait early becomes available. Step in to check that it locks again.
+5. The timer runs on the Pi even when the backend goes offline after sync.
+   The dashboard needs the backend for clicks. Keep the Pi program running.
 
 SHUT DOWN
 

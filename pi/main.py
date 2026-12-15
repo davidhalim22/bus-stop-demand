@@ -12,7 +12,6 @@ Examples
 """
 import argparse
 import json
-import threading
 import time
 
 import cv2
@@ -23,6 +22,7 @@ from .detector import make_detector
 from .display import ArduinoDisplay
 from .stream import FrameHub, annotate, serve
 from .uplink import Uplink, utc_now_iso
+from .wait import WaitDisplay
 
 
 def parse_args():
@@ -63,20 +63,16 @@ def main():
         mode = "camera and boxes" if args.allow_camera else "boxes only"
         print(f"[stream] {mode} on port {args.stream_port}, use only on a trusted network")
 
-    display_lock = threading.Lock()
-    displayed_count = None
-
-    def on_recommendation(current, potential, wait):
-        with display_lock:
-            if displayed_count == current:
-                display.show(current, potential, wait)
-
+    driver = WaitDisplay(display)
     uplink = Uplink(
         "" if args.offline else cfg["backend_url"],
         cfg["stop_id"],
         queue_path=args.queue_path,
-        on_recommendation=on_recommendation,
+        on_recommendation=driver.recommend,
+        driver=driver,
     )
+    if not args.offline:
+        driver.start()
     uplink.start()
 
     last_heartbeat = time.monotonic()
@@ -89,6 +85,7 @@ def main():
         while True:
             ok, frame = cap.read()
             if not ok:
+                driver.observe(None)
                 if is_file:
                     break
                 if issue != "camera unavailable":
@@ -99,11 +96,13 @@ def main():
                 time.sleep(0.2)
                 continue
 
+            captured_at = time.monotonic()
             h, w = frame.shape[:2]
             boxes = detector.detect(frame, include_uncertain=True)
-            movement = counter.observe(boxes, w, h)
+            movement = counter.observe(boxes, w, h, captured_at)
             now = time.monotonic()
             raw = counter.raw
+            driver.observe(None if counter.last_issue else counter.stable)
             if counter.last_issue and issue != counter.last_issue:
                 print(f"[review] {utc_now_iso()} {counter.last_issue}, holding {counter.stable}")
             issue = counter.last_issue
@@ -114,28 +113,31 @@ def main():
                     observed_seconds += now - last_valid
                 last_valid = now
                 if movement or now - last_heartbeat >= cfg["heartbeat_seconds"]:
-                    timestamp = utc_now_iso()
-                    if movement and movement.count != displayed_count:
-                        with display_lock:
-                            # Never reuse an older suggestion for the new occupancy.
-                            acknowledged = display.show(movement.count)
-                            elapsed = time.monotonic() - now
-                            if displayed_count is not None and display.enabled:
-                                trials += 1
-                                on_time += int(acknowledged and elapsed <= 2)
-                            displayed_count = movement.count
+                    timestamp = uplink.timestamp(captured_at)
+                    if movement and movement.count != driver.current:
+                        baseline = driver.current is None
+                        acknowledged = driver.count_changed(movement.count)
+                        elapsed = time.monotonic() - now
+                        if not baseline and display.enabled:
+                            trials += 1
+                            on_time += int(acknowledged and elapsed <= 2)
                         status = ("ACK" if acknowledged else "FAILED") if display.enabled else "simulated"
                         print(f"[count] {movement.count} {status} {elapsed * 1000:.0f} ms")
                     uplink.submit(counter.stable, timestamp,
                                   entries=movement.entries if movement else 0,
                                   exits=movement.exits if movement else 0,
+                                  left_exits=movement.left_exits if movement else 0,
+                                  right_exits=movement.right_exits if movement else 0,
+                                  exit_wait_ms={"left": list(movement.left_wait_ms),
+                                                "right": list(movement.right_wait_ms)} if movement else None,
                                   observed_seconds=round(observed_seconds, 6))
                     observed_seconds = 0.0
                     last_heartbeat = now
 
             streaming = hub is not None and hub.viewers > 0   # only draw/encode when someone watches
             if args.show or streaming:
-                overlay = (cfg["roi"], boxes, raw, counter.stable, anchor, detector.min_conf)
+                overlay = (cfg["roi"], boxes, raw, counter.stable, anchor, detector.min_conf,
+                           uplink.boarding_side)
                 if args.show or args.allow_camera:
                     shown = annotate(frame, *overlay)
                 if streaming:
@@ -149,6 +151,7 @@ def main():
         pass
     finally:
         uplink.stop()
+        driver.stop()
         display.close()
         if display.enabled:
             result = "INSUFFICIENT TRIALS" if trials < 20 else ("PASS" if on_time / trials >= 0.95 else "FAIL")

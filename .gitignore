@@ -11,6 +11,9 @@ demo-queue.json
 demo-queue.json.tmp
 node_modules/
 /build/uno/
+/build/uno-wait/
+*-queue.json
+*-queue.json.tmp
 
 # Model weights downloaded by YOLO
 *.pt

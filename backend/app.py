@@ -14,12 +14,14 @@ from datetime import datetime, timedelta, timezone
 from flask import Flask, jsonify, request, send_from_directory
 
 from . import db, recommend
+from .driver import Conflict, DriverWaits
 
 
 def create_app(db_path=None, tz_offset_hours=None):
     app = Flask(__name__)
     app.config["DB_PATH"] = str(db_path or os.environ.get("BUS_DB") or db.DEFAULT_DB)
     for key, default, maximum in (("TARGET_PASSENGERS", 4, 100), ("MAX_WAIT_MIN", 5, 99),
+                                  ("EARLY_IDLE_SECONDS", 120, 300),
                                   ("MIN_OBSERVATION_MINUTES", 10, 60 * recommend.LOOKBACK_DAYS)):
         value = int(os.environ.get(key, default))
         if not 1 <= value <= maximum:
@@ -31,6 +33,8 @@ def create_app(db_path=None, tz_offset_hours=None):
         else int(os.environ.get("TZ_OFFSET_HOURS", recommend.DEFAULT_TZ_OFFSET_HOURS))
     )
     db.init_db(app.config["DB_PATH"])
+    waits = DriverWaits(app.config["DB_PATH"])
+    app.extensions["driver_waits"] = waits
 
     def bad(msg, code=400):
         return jsonify({"error": msg}), code
@@ -86,6 +90,12 @@ def create_app(db_path=None, tz_offset_hours=None):
             return bad("observed_at must be an ISO-8601 timestamp")
 
         movement = ("entries", "exits", "observed_seconds")
+        directions = ("left_exits", "right_exits")
+        if any(k in data for k in directions):
+            left, right = (data.get(k) for k in directions)
+            if (type(left) is not int or type(right) is not int or min(left, right) < 0
+                    or type(data.get("exits")) is not int or left + right > data["exits"]):
+                return bad("left_exits and right_exits must be nonnegative integers totaling at most exits")
         if any(k in data for k in movement):
             entries, exits, seconds = (data.get(k) for k in movement)
             if any(type(n) is not int or not 0 <= n <= 100 for n in (entries, exits)):
@@ -95,14 +105,23 @@ def create_app(db_path=None, tz_offset_hours=None):
             if (type(seconds) not in (int, float) or not 0 <= seconds <= 86400
                     or not math.isfinite(seconds)):
                 return bad("observed_seconds must be between 0 and 86400")
+        if "exit_wait_ms" in data:
+            waits_by_side = data["exit_wait_ms"]
+            if not isinstance(waits_by_side, dict) or set(waits_by_side) != {"left", "right"}:
+                return bad("exit_wait_ms must include left and right lists")
+            for side, durations in waits_by_side.items():
+                if (not isinstance(durations, list) or len(durations) > data.get(side + "_exits", -1)
+                        or any(type(ms) is not int or ms < 0 for ms in durations)):
+                    return bad("Each timed exit requires a matching direction and nonnegative integer milliseconds")
         event_id = data.get("event_id")
         if event_id is not None and (not isinstance(event_id, str) or
                                      not event_id.strip() or len(event_id) > 64):
             return bad("invalid event_id")
         try:
             record_id = db.insert_count(
-                app.config["DB_PATH"], stop_id.strip(), count, recommend.to_iso_z(observed),
-                event_id=event_id, **{k: data.get(k) for k in movement}
+                app.config["DB_PATH"], stop_id.strip(), count, observed,
+                event_id=event_id, exit_wait_ms=data.get("exit_wait_ms"),
+                **{k: data.get(k) for k in movement + directions}
             )
         except ValueError as exc:
             return bad(str(exc))
@@ -158,15 +177,19 @@ def create_app(db_path=None, tz_offset_hours=None):
             return bad("at must be an ISO-8601 timestamp")
 
         current = request.args.get("current")
+        if current is not None:
+            try:
+                current = int(current)
+            except ValueError:
+                return bad("current must be an integer")
+            if not 0 <= current <= 100:
+                return bad("current must be between 0 and 100")
+
+        return jsonify(forecast(stop_id, now, current))
+
+    def forecast(stop_id, now, current=None):
         if current is None:
             current = db.latest_count(app.config["DB_PATH"], stop_id) or 0
-        try:
-            current = int(current)
-        except ValueError:
-            return bad("current must be an integer")
-        if not 0 <= current <= 100:
-            return bad("current must be between 0 and 100")
-
         since = recommend.to_iso_z(now - timedelta(days=recommend.LOOKBACK_DAYS))
         rows = db.fetch_counts(
             app.config["DB_PATH"], stop_id, since_iso=since, until_iso=recommend.to_iso_z(now)
@@ -178,7 +201,37 @@ def create_app(db_path=None, tz_offset_hours=None):
         )
         out["stop_id"] = stop_id
         out["current_count"] = current
-        return jsonify(out)
+        out["presentation"] = os.path.basename(app.config["DB_PATH"]) == "presentation.db"
+        return out
+
+    @app.route("/api/wait", methods=["GET", "POST"])
+    def driver_wait():
+        data = request.get_json(silent=True) if request.method == "POST" else request.args
+        stop = data.get("stop_id") if isinstance(data, dict) else None
+        if not isinstance(stop, str) or not 1 <= len(stop.strip()) <= 64:
+            return bad("stop_id is required")
+        stop = stop.strip()
+        if request.method != "POST":
+            return jsonify(waits.read(stop)), 200, {"Cache-Control": "no-store"}
+        action = data.get("action")
+        if action == "sync":
+            count = data.get("count")
+            if count is not None and (type(count) is not int or not 0 <= count <= 100):
+                return bad("Invalid camera count")
+            waits.heartbeat(stop, count, data.get("directional_exits") is True,
+                            data.get("timed_exits") is True)
+            return jsonify(**waits.read(stop), server_time=waits.clock())
+        if action not in ("arrive", "end_early", "depart", "set_side"):
+            return bad("Unknown driver action")
+        side = data.get("boarding_side")
+        if action == "set_side" and side not in ("left", "right"):
+            return bad("Choose left or right for boarding")
+        try:
+            result = waits.action(stop, action, data.get("session_id"), forecast,
+                                  app.config["EARLY_IDLE_SECONDS"], side)
+        except Conflict as exc:
+            return bad(str(exc), 409)
+        return jsonify(result)
 
     return app
 

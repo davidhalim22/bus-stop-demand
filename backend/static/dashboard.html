@@ -17,6 +17,7 @@
   </header>
 
   <main>
+    <small id="presentation" hidden>Presentation mode · Simulated historical demand and live camera updates</small>
     <!-- 1. Controls: which stop, how much history -->
     <div class="row">
       <label>Stop <select id="stop"></select></label>
@@ -28,6 +29,50 @@
       </div>
     </div>
 
+    <section class="card driver" id="driver" aria-labelledby="driver-title">
+      <div class="row">
+        <h2 id="driver-title"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+          stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="4" y="3" width="16" height="16" rx="3"/><path d="M4 7h16M4 13h16M7 19v2m10-2v2M8 16h1m6 0h1"/>
+        </svg>Driver controls</h2>
+        <span class="phase" id="phase" role="status">Connecting</span>
+      </div>
+      <div class="driver-grid">
+        <div>
+          <div class="display-label">Stop display</div>
+          <pre class="lcd" id="lcd">Connecting…</pre>
+        </div>
+        <div class="session">
+          <div class="row"><b id="wait-label">Wait remaining</b><strong id="timer">--:--</strong></div>
+          <div class="track"><div id="time-left"></div></div>
+          <div class="row indicators">
+            <span id="entry-total">No active bus</span>
+            <span id="quiet"></span>
+          </div>
+        </div>
+      </div>
+      <div class="boarding">
+        <div class="row">
+          <div class="row">
+            <b id="boarding-label">Boarding side</b>
+            <div class="seg" role="group" aria-labelledby="boarding-label" aria-describedby="boarding-note">
+              <button id="board-left" aria-pressed="false" disabled>← Left</button>
+              <button id="board-right" aria-pressed="false" disabled>Right →</button>
+            </div>
+          </div>
+          <span class="boarding-total">Total boarded <strong id="boarded" aria-live="polite">–</strong></span>
+        </div>
+        <p class="mut" id="boarding-note">Checking the camera…</p>
+      </div>
+      <p id="driver-note" class="mut">Checking the current bus…</p>
+      <div class="driver-actions">
+        <button id="arrive" class="pri" disabled>Bus arrived</button>
+        <button id="end-early" disabled aria-describedby="driver-note">End wait early</button>
+        <button id="depart" disabled>Bus departed</button>
+      </div>
+      <p id="driver-error" role="alert" hidden></p>
+    </section>
+
     <!-- 2. The three numbers (live, or what-if) -->
     <section class="card">
       <div class="row">
@@ -37,21 +82,17 @@
       <div class="grid">
         <div class="stat"><b id="n">-</b><span>people now</span></div>
         <div class="stat"><b id="p">-</b><span>potential passengers</span></div>
-        <div class="stat"><b id="w">-</b><span>suggested wait</span></div>
+        <div class="stat"><b id="w">-</b><span id="forecast-label">suggested wait</span></div>
       </div>
       <p class="mut" id="note"></p>
       <div id="wi" hidden>
         <label>People waiting: <b id="pv">0</b>
           <input id="pr" type="range" min="0" max="30" value="0">
         </label>
+        <div class="display-label">What-if preview</div>
+        <pre class="lcd" id="preview"></pre>
         <p><button id="back" class="pri">Back to live</button></p>
       </div>
-    </section>
-
-    <!-- 3. Replica of the physical LCD -->
-    <section class="card">
-      <h2>LCD at the stop (what the driver sees)</h2>
-      <pre class="lcd" id="lcd" aria-live="polite"></pre>
     </section>
 
     <!-- 4. Live camera (needs: python -m pi.main --stream) -->
@@ -87,9 +128,9 @@
           <button id="dn">- person leaves</button>
         </div>
       </div>
-      <small>These buttons save count-only snapshots. Simulated changes are excluded from the measured arrival rate.</small>
+      <small>Arrows show exit directions. Boarded counts exits toward the bus. “New” shows how many of those passengers first appeared after the bus arrived.</small>
       <table>
-        <thead><tr><th>Time</th><th>People</th><th>Entries</th><th>Exits</th></tr></thead>
+        <thead><tr><th>Time</th><th>People</th><th>Entries</th><th>Exits</th><th>Boarded</th></tr></thead>
         <tbody id="rows"></tbody>
       </table>
     </section>
@@ -98,6 +139,7 @@
   <!-- order matters: api and chart are used by dashboard -->
   <script src="/static/js/api.js"></script>
   <script src="/static/js/chart.js"></script>
+  <script src="/static/js/driver.js"></script>
   <script src="/static/js/dashboard.js"></script>
   <script src="/static/js/camera.js"></script>
 </body>

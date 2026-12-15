@@ -1,10 +1,13 @@
 """Waiting-area geometry, single-image counts and anonymous live tracking."""
 from collections import deque
 from dataclasses import dataclass, replace
-from math import hypot, isfinite
+from math import ceil, hypot, isfinite
 from statistics import median
 
 MAX_COUNT = 100  # matches INT-01 range 0-100
+EDGE_FRACTION = 0.20
+MIN_TRAVEL = 0.05
+TRAIL_LENGTH = 8
 
 
 def counting_point(x, y, w, h, anchor):
@@ -68,6 +71,11 @@ class Movement:
     count: int
     entries: int
     exits: int
+    left_exits: int = 0
+    right_exits: int = 0
+    # Anonymous elapsed times for directional exits with an observed entry.
+    left_wait_ms: tuple = ()
+    right_wait_ms: tuple = ()
 
 
 @dataclass
@@ -78,10 +86,32 @@ class _Track:
     inside: bool = False
     pending: int = 0
     missed: int = 0
+    trail: tuple = ()
+    entered_at: float | None = None
 
     def distance(self, other):
         # Scale the matching radius with apparent person size, not camera resolution.
         return hypot(self.x - other.x, self.y - other.y) / max(self.height, other.height)
+
+    def exit_side(self, left, right):
+        """Require a recent outward approach to an edge, not just a lost box."""
+        span = right - left
+        if span <= 0 or left + EDGE_FRACTION * span < self.x < right - EDGE_FRACTION * span:
+            return None
+        # Look back only to the most recent significant displacement. A turn
+        # back toward the middle overrides an earlier approach to the edge.
+        for x, y in reversed(self.trail):
+            dx, dy = self.x - x, self.y - y
+            if max(abs(dx), abs(dy)) < MIN_TRAVEL * span:
+                continue
+            if abs(dx) <= abs(dy):
+                return None
+            if dx < 0 and self.x <= left + EDGE_FRACTION * span:
+                return "left"
+            if dx > 0 and self.x >= right - EDGE_FRACTION * span:
+                return "right"
+            return None
+        return None
 
 
 class PassengerTracker:
@@ -93,6 +123,8 @@ class PassengerTracker:
 
     def __init__(self, roi_norm, window=3, min_confidence=0.4, anchor="feet"):
         self.roi = OccupancyCounter(roi_norm).roi_norm
+        xs = [x for x, _ in self.roi]
+        self.x_bounds = min(xs), max(xs)
         self.anchor = anchor
         self.window = max(1, window)
         self.min_confidence = min_confidence
@@ -107,11 +139,14 @@ class PassengerTracker:
         # Require fresh confirmation after a gap. Keep the last valid positions.
         for track in self._tracks:
             track.pending = track.missed = 0
+            if reason == "camera unavailable":
+                track.trail = ()
         if self.stable is None:
             self._frames = 0
         return None
 
-    def observe(self, boxes, width, height):
+    def observe(self, boxes, width, height, captured_at=None):
+        """captured_at is a monotonic time in seconds, before running inference."""
         self.raw = None
         self.last_issue = None
         detections = []
@@ -151,28 +186,56 @@ class PassengerTracker:
             used[j] = distance
 
         next_tracks = []
-        entries = exits = 0
+        entries = 0
+        left, right = (x * width for x in self.x_bounds)
+        exits = 0
+        sides = {"left": 0, "right": 0}
+        waits = {"left": [], "right": []}
+
+        def record_exit(track):
+            nonlocal exits
+            exits += 1
+            side = track.exit_side(left, right)
+            if side is None:
+                return
+            sides[side] += 1
+            if track.entered_at is not None and captured_at is not None:
+                waits[side].append(ceil((captured_at - track.entered_at) * 1000))
+
         for i, old in enumerate(self._tracks):
             if i not in matches:
                 if old.missed + 1 < self.window:
                     next_tracks.append(replace(old, missed=old.missed + 1, pending=0))
                 elif old.inside:
-                    exits += 1
+                    record_exit(old)
                 continue
             candidate, inside = detections[matches[i][1]]
+            candidate.trail = (old.trail + ((old.x, old.y),))[-TRAIL_LENGTH:]
             candidate.inside = old.inside
             candidate.pending = old.pending + 1 if inside != old.inside else 0
+            # Keep the first in-area frame through confirmation and brief gaps.
+            # A passenger present at startup has no observed entry time.
+            if old.inside or (inside and (old.pending or old.entered_at is not None)):
+                candidate.entered_at = old.entered_at
+            elif inside and self.stable is not None:
+                candidate.entered_at = captured_at
             next_tracks.append(candidate)
         for j, (candidate, inside) in enumerate(detections):
             if j not in used:
                 candidate.pending = int(inside)
+                if inside and self.stable is not None:
+                    candidate.entered_at = captured_at
                 next_tracks.append(candidate)
         for track in next_tracks:
             if track.pending >= self.window:
                 track.inside = not track.inside
                 track.pending = 0
-                entries += int(track.inside)
-                exits += int(not track.inside)
+                if track.inside:
+                    entries += 1
+                else:
+                    record_exit(track)
+                    track.entered_at = None
+                    track.trail = ()
 
         count = (self.stable or 0) + entries - exits
         if not 0 <= count <= MAX_COUNT:
@@ -187,5 +250,6 @@ class PassengerTracker:
             return Movement(count, 0, 0)
         if entries or exits:
             self.stable = count
-            return Movement(count, entries, exits)
+            return Movement(count, entries, exits, sides["left"], sides["right"],
+                            tuple(waits["left"]), tuple(waits["right"]))
         return None

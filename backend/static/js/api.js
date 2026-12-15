@@ -4,12 +4,21 @@ const Api = (() => {
 
   async function request(url, options) {
     const res = await fetch(url, options);
-    if (!res.ok) throw new Error(`${res.status} ${url}`);
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      throw new Error(data.error || `${res.status} ${url}`);
+    }
     return res.json();
   }
 
   return {
     stops: () => request('/api/stops'),
+    wait: stop => request(`/api/wait?stop_id=${enc(stop)}`, { signal: AbortSignal.timeout(3500) }),
+    driverAction: (stop, action, session_id, boarding_side) => request('/api/wait', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ stop_id: stop, action, session_id, boarding_side }),
+      signal: AbortSignal.timeout(5000),
+    }),
 
     trend: (stop, days) => request(`/api/trend?stop_id=${enc(stop)}&days=${days}`),
 

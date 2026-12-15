@@ -14,6 +14,19 @@ except ImportError:
 
 @unittest.skipUnless(cv2, "requires requirements-pi.txt")
 class PipelineTests(unittest.TestCase):
+    def test_boarding_arrow_tracks_the_selected_camera_side(self):
+        import numpy as np
+        from pi.stream import annotate
+
+        frame = np.zeros((200, 400, 3), np.uint8)
+        roi = [(0, 0), (1, 0), (1, 1), (0, 1)]
+        for side, gate, other in (("left", 80, 319), ("right", 319, 80)):
+            img = annotate(frame, roi, [], 0, 0, boarding_side=side)
+            self.assertTrue(img[65, gate].any())
+            self.assertFalse(img[65, other].any())
+            self.assertTrue(img[99, 40 if side == "left" else 359].any())
+        self.assertFalse(frame.any())
+
     def test_offline_default_detector_and_edge_overlay(self):
         import numpy as np
         from pi.detector import NanoDet, make_detector
@@ -74,6 +87,10 @@ class PipelineTests(unittest.TestCase):
         frames = [[]] * cfg["smoothing_frames"]
         frames += [[(40, 30, 20, 40, 0.25)]]
         for i in range(20):
+            if i % 2:
+                # Alternate exits from the left and right in the same camera run.
+                path = (20, 0) if i % 4 == 1 else (60, 80)
+                frames.extend([[(x, 30, 20, 40, 0.9)] for x in path])
             frames.extend(([[person]] if i % 2 == 0 else [[]]) * cfg["smoothing_frames"])
         detector.detect.side_effect = frames
         camera = Mock()
@@ -93,6 +110,11 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(len(calls), 21)
         self.assertEqual(sum(call.kwargs["entries"] for call in calls), 10)
         self.assertEqual(sum(call.kwargs["exits"] for call in calls), 10)
+        self.assertEqual(sum(call.kwargs["left_exits"] for call in calls), 5)
+        self.assertEqual(sum(call.kwargs["right_exits"] for call in calls), 5)
+        for call in calls:
+            for side in ("left", "right"):
+                self.assertEqual(len(call.kwargs["exit_wait_ms"][side]), call.kwargs[side + "_exits"])
         self.assertEqual(display.show.call_count, 21)
         self.assertIn("[review]", output.getvalue())
         self.assertIn("19/20 changes acknowledged within 2 seconds: PASS", output.getvalue())

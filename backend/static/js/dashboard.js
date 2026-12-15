@@ -43,19 +43,21 @@ async function refresh() {
   loading = true;
   try {
     await ensureStop();
+    const stop = state.stop, live = state.live;
     const [trend, counts] = await Promise.all([
-      Api.trend(state.stop, state.days),
-      Api.records(state.stop, 8),
+      Api.trend(stop, state.days),
+      Api.records(stop, 8),
     ]);
+    if (stop !== state.stop || live !== state.live) return;
     state.tz = trend.tz_offset_hours;
     state.trend = trend.hours;
     state.latest = counts.records.length ? counts.records[counts.records.length - 1].count : 0;
     state.recent = counts.records.slice().reverse();
 
-    const rec = await Api.recommendation(
-      state.stop,
-      state.live ? {} : { people: state.people, atIso: atForHour(state.hour) }
-    );
+    const { hour, people } = state;
+    const rec = await Api.recommendation(stop, live ? {} : { people, atIso: atForHour(hour) });
+    // A different bar or slider value may already have queued another refresh.
+    if (stop !== state.stop || live !== state.live || hour !== state.hour || people !== state.people) return;
     render(rec);
     renderStatus(true);
   } catch (err) {
@@ -79,13 +81,15 @@ async function ensureStop() {
     select.appendChild(option);
   }
   select.value = state.stop;
+  Driver.select(state.stop);
 }
 
 /* ---------- 4. Rendering ---------- */
 function render(rec) {
+  $('presentation').hidden = !rec.presentation;
   const hour = state.live ? currentHour() : state.hour;
   renderStats(rec, hour);
-  renderLcd(rec);
+  Driver.forecast(rec, state.live);
   renderChart(hour);
   renderTip(hour);
   renderRecords();
@@ -99,23 +103,25 @@ function renderStats(rec, hour) {
   $('p').textContent = fmtPotential(pot);
   $('w').textContent = fmtWait(rec.suggested_wait_min);
   $('ctx').textContent = state.live
-    ? `Live · ${pad(hour)}:00`
+    ? `Live forecast · ${pad(hour)}:00`
     : `What-if · ${pad(hour)}:00 · ${rec.current_count} people`;
   if (pot == null) {
     $('note').textContent = 'No suggestion. ' + (rec.reason || 'No data');
   } else if (rec.method === 'arrival_rate') {
-    $('note').textContent = `${rec.arrivals_per_minute.toFixed(2)} arrivals/min over ${rec.observation_minutes.toFixed(1)} observed minutes at this hour. ` +
-      `Target +${rec.target_passengers} within ${rec.max_wait_min} min. Expected arrivals ${rec.expected_arrivals.toFixed(2)}.`;
+    const rate = `${rec.arrivals_per_minute.toFixed(3)} arrivals/min over ${rec.observation_minutes.toFixed(1)} observed minutes at this hour. `;
+    let reason;
+    if (pot === 0) {
+      reason = `Fewer than one new arrival expected in ${rec.max_wait_min} min, so no extra wait.`;
+    } else if (pot < rec.target_passengers) {
+      reason = `The ${rec.max_wait_min}-minute forecast is +${rec.expected_arrivals.toFixed(2)}. ` +
+        `With ${pot} of ${rec.target_passengers} target passengers, the wait is ${pot}/${rec.target_passengers} of ${rec.max_wait_min} min, rounded up.`;
+    } else {
+      reason = `The wait is the estimated time for ${rec.target_passengers} new arrivals, rounded up to whole minutes.`;
+    }
+    $('note').textContent = rate + reason + (state.live ? '' : ' People already waiting are excluded.');
   } else {
     $('note').textContent = `Occupancy estimate from ${rec.samples} snapshots. Typical count at ${pad(rec.hour_local)}:00 is ${rec.typical_count}.`;
   }
-}
-
-/** Same two lines the Arduino prints on the real 16x2 LCD. */
-function renderLcd(rec) {
-  const row0 = `Now:${rec.current_count} Soon:${fmtPotential(rec.potential_passengers)}`.replace('100 Soon:+100', '100 Soon+100');
-  const row1 = `Wait: ${fmtWait(rec.suggested_wait_min)}`;
-  $('lcd').textContent = row0.padEnd(16) + '\n' + row1.padEnd(16);
 }
 
 function renderChart(hour) {
@@ -133,9 +139,14 @@ function renderTip(defaultHour) {
 function renderRecords() {
   const rows = state.recent.map(r => {
     const time = new Date(r.observed_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-    return `<tr><td>${time}</td><td>${r.count}</td><td>${r.entries ?? '–'}</td><td>${r.exits ?? '–'}</td></tr>`;
+    const sides = [r.left_exits && `←${r.left_exits}`, r.right_exits && `${r.right_exits}→`]
+      .filter(Boolean).join(' ');
+    const newBoardings = r.boarded > 0 && r.additional_boarded != null
+      ? ` <span class="directions">(${r.additional_boarded} new)</span>` : '';
+    return `<tr><td>${time}</td><td>${r.count}</td><td>${r.entries ?? '–'}</td>` +
+      `<td>${r.exits ?? '–'} <span class="directions">${sides}</span></td><td>${r.boarded ?? '–'}${newBoardings}</td></tr>`;
   });
-  $('rows').innerHTML = rows.join('') || '<tr><td colspan="4" class="mut">No records yet</td></tr>';
+  $('rows').innerHTML = rows.join('') || '<tr><td colspan="5" class="mut">No records yet</td></tr>';
   $('up').disabled = state.latest >= 100;
   $('dn').disabled = state.latest <= 0;
 }
@@ -155,6 +166,7 @@ function enterWhatIf(hour) {
     $('pr').max = Math.max(30, state.latest);
   }
   state.live = false;
+  Driver.setPlanning(true);
   state.hour = hour === undefined ? (state.hour ?? currentHour()) : hour;
   $('pr').value = state.people;
   $('pv').textContent = state.people;
@@ -165,6 +177,7 @@ function backToLive() {
   state.live = true;
   state.hour = null;
   state.people = null;
+  Driver.setPlanning(false);
   refresh();
 }
 
@@ -206,7 +219,7 @@ $('days').onclick = e => {
   [...$('days').children].forEach(b => b.classList.toggle('on', b === button));
   refresh();
 };
-$('stop').onchange = e => { state.stop = e.target.value; backToLive(); };
+$('stop').onchange = e => { state.stop = e.target.value; Driver.select(state.stop); backToLive(); };
 $('up').onclick = () => simulateCamera(1);
 $('dn').onclick = () => simulateCamera(-1);
 

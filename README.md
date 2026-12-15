@@ -21,6 +21,8 @@ Run every command below from the repository root (the folder that contains `back
 | `pi/counter.py` | anonymous tracking, confirmed entries and exits, boundary checks | Passenger Detection Processor |
 | `pi/display.py` | serial protocol to Arduino with ACK/retry | INT-02 |
 | `pi/uplink.py` | HTTP to backend, offline queue (max 100, retry 10 s) | INT-01, INT-03 |
+| `pi/wait.py` | Local countdown and synchronized LCD updates | Driver controls |
+| `backend/driver.py` | Fixed waits, early-finish rules and session state per stop | Driver controls |
 | `pi/main.py` | main loop | Raspberry Pi |
 | `backend/app.py` | Flask API | Data Ingestion API |
 | `backend/db.py` | SQLite | Passenger Count Database |
@@ -49,7 +51,76 @@ Try: `curl "localhost:5000/api/recommendation?stop_id=STOP-B&current=3"`
 Open `http://localhost:5000/` for the dashboard. Times are stored in UTC. Trends use UTC+7
 (set `TZ_OFFSET_HOURS` to change). The dashboard buttons save count-only snapshots.
 Set `BUS_DB` to select another database when running the server. The seeder accepts its
-database path as the first positional argument, e.g. `python -m backend.seed_demo demo.db`.
+database path as the first positional argument.
+
+### Driver controls
+
+Use the **Full demo** steps in [DEMO-START.txt](DEMO-START.txt). Keep live records
+in `demo.db` and seed **only a separate new database**, e.g.
+`python -m backend.seed_demo presentation.db`. Set `BUS_DB=presentation.db` in
+the server environment for the presentation label and use a dedicated Pi queue.
+The seeder appends two weeks of records. Run it once per fresh presentation file.
+Use a trusted network. The dashboard controls and camera have no login.
+
+* **Bus arrived** saves this stop's current forecast and a wait capped at 300 seconds.
+  No positive recommendation means no additional wait. Later predictions in the
+  forecast card apply to a future bus. They cannot reset this timer.
+* **End wait early** unlocks when four people first seen in the waiting area
+  after **Bus arrived** have boarded through the selected side. They count
+  immediately on confirmed boarding. People already waiting add to **Total
+  boarded** only. The button also unlocks when the camera confirms zero people and
+  there have been no new arrivals for 120 seconds since the bus arrived or the
+  last entry. Set `EARLY_IDLE_SECONDS` on the server to change that interval.
+  Missing or uncertain camera data disables the empty-stop option.
+  Both conditions only offer a choice. The driver can ignore the button.
+* The timer reaching zero or the driver ending early displays **Wait complete**.
+  Only then does **Bus departed** clear this stop's session. The camera continues
+  tracking throughout. What-if mode cannot control a real session.
+
+### Directional boarding
+
+In **Driver controls**, choose **Left** or **Right** as seen in the camera image.
+Each stop remembers its choice in the selected database, starting with **Right**.
+The Pi draws a blue arrow and a dashed line in both stream views after the next sync.
+Press **Bus arrived** to start **Total boarded**. It stays open through
+**Wait complete** until **Bus departed**. Switch sides at any time in live mode.
+Earlier observations keep the side and bus that applied when they were recorded,
+including observations delivered later from the offline queue.
+
+The Pi tracks the last eight positions of each confirmed person. For a directional
+exit, the final tracked point must be in the outer 20% of the counting area on
+that side or beyond its edge. The most recent significant movement must be
+outward, cover at least 5% of the area's width and be more horizontal than vertical.
+The normal three-frame exit confirmation still applies. Try walking from the
+middle past the dashed line, then leave the frame. Repeat on the opposite side.
+Both walks reduce occupancy. Only the selected side adds to **Boarded**.
+
+This estimates boarding from movement. Occlusion near the edge can look like
+boarding, and fast movement or a missed detection can hide an exit. Position
+the camera so that the selected side leads to the bus. Entries still drive
+demand and reset the quiet period. The LCD continues to show waiting passengers
+and the countdown.
+
+**New arrivals who boarded** compares the first in-area frame of each confirmed
+track with the time of **Bus arrived**. Someone already waiting can board after
+a newcomer without changing the newcomer's eligibility. If four board and one
+was already waiting, the display shows **Total boarded 4** and **3 / 4** toward
+the target. Unknown entry times, including the camera's startup population,
+never count toward four. The tracker measures visits anonymously. A person who
+leaves and returns, or whose track is lost and reacquired, can appear as a new visit.
+
+### Driver API
+
+Flask stores one active or completed wait per stop in SQLite. `GET /api/wait?stop_id=STOP-A`
+returns the state. `POST /api/wait` accepts JSON with `stop_id` and an `action` of
+`arrive`, `end_early`, `depart`, `set_side` or `sync`. Use `boarding_side` of `left` or
+`right` for `set_side` and include the current `session_id` when a bus is present.
+Ending and departing require the current
+`session_id`. The server checks the conditions again when clicked. The Pi uses
+`sync` about once per second to send the latest valid count or null, obtain
+the countdown and align new observations with the laptop clock. No system clock
+is modified. A synchronized Pi uses local monotonic time during connection loss.
+The driver needs the backend online to submit actions. Keep the Pi process alive.
 
 ## 2. Flash the Arduino
 Arduino IDE -> Library Manager -> install **LiquidCrystal I2C** (Frank de Brabander) ->
@@ -57,6 +128,9 @@ open `arduino/display/display.ino` -> Upload.
 Test without the Pi: open Serial Monitor at 9600 baud with "Newline" line ending, type
 `DISP,12,5,3` -> LCD shows it and replies `ACK`. `DISP,12,NA,NA` shows NA.
 Garbage returns `ERR` and the LCD keeps its last values. If the LCD is blank, try address `0x3F`.
+During a wait the Pi sends `WAIT,12,4,239` for 03:59 remaining or `WAIT,12,4,0`
+for Wait complete. Upload the new sketch once for this display. An older sketch
+that rejects WAIT falls back to DISP with rounded-up minutes and zero at completion.
 For normal `DISP` traffic the Pi waits 500 ms for ACK, retries up to three times after
 the first send, and logs a fault on exhaustion. ERR ends that request immediately.
 
@@ -158,10 +232,20 @@ The Pi submits a baseline, confirmed changes and a heartbeat every 300 seconds o
 operation. Exposure accumulates between valid frames. Example `POST /api/counts` body
 
 ```json
-{"stop_id":"STOP-A","count":5,"observed_at":"2026-12-15T00:15:00Z","entries":1,"exits":0,"observed_seconds":45.5,"event_id":"sample-1"}
+{"stop_id":"STOP-A","count":5,"observed_at":"2026-12-15T00:15:00.123456Z","entries":1,"exits":1,"left_exits":0,"right_exits":1,"exit_wait_ms":{"left":[],"right":[12500]},"observed_seconds":45.5,"event_id":"sample-1"}
 ```
 
-Send the three movement fields together or omit them for old snapshots. A retry with the
+Send `entries`, `exits` and `observed_seconds` together or omit them for old snapshots.
+The updated Pi also includes `left_exits` and `right_exits` as a pair. Their sum can
+be smaller than `exits` when the tracker cannot determine direction. The backend
+attributes boardings to the selected side at observation time. Records with no
+bus present or no directional tracking show a dash for **Boarded**.
+
+The Pi sends `exit_wait_ms` with anonymous durations from first sighting to
+confirmed exit, grouped by direction. It omits unknown durations. The server
+uses the original bus arrival time even after a side change or delayed upload.
+SQLite stores only the resulting count in `additional_boarded`. Older records
+without timing contribute nothing to that target. A retry with the
 same stop, event ID and data returns the original ID. The Pi keeps up to 100 records in
 `queue.json`, dropping the oldest on overflow. It retries in the background every 10 seconds
 and wakes on new events. Even `--offline` saves records for later upload. Use a separate
@@ -178,12 +262,20 @@ hour at the selected stop over the last 28 days. Set these environment variables
 | `MAX_WAIT_MIN` | 5 | Maximum suggested wait, 1–99 minutes |
 | `MIN_OBSERVATION_MINUTES` | 10 | Minimum measured time before suggesting a wait |
 
-Divide confirmed entries by observed minutes. If the rate is zero or there is too little
-observed time, both suggestions are NA. Otherwise divide the target by the rate and cap
-the wait. The LCD rounds minutes up and expected arrivals down. For example, at 0.5
-arrivals/min a target of 4 takes 8 minutes. With a 5-minute cap the estimate is 2.5
-arrivals, shown as +2. The API also returns the fractional estimate. Validate these defaults
-with an operator before using the advice in service.
+The arrival rate is confirmed entries divided by observed minutes. If the rate is zero
+or there is too little observed time, both suggestions are NA. Otherwise, potential
+counts new arrivals over the full `MAX_WAIT_MIN` window, capped at `TARGET_PASSENGERS`
+and rounded down. The API keeps the fractional estimate in `expected_arrivals`.
+In what-if mode, changing the hour selects a different rate. The slider changes the
+number already waiting, which is separate from new arrivals.
+
+The suggested wait scales with the fraction of the target forecast in that window.
+For example, at 0.5 arrivals/min the 5-minute forecast is 2.5, displayed as +2.
+That is half the target of 4, so the wait is half of 5 minutes, rounded up to 3.
+With the defaults, +0, +1, +2 and +3 give waits of 0, 2, 3 and 4 minutes.
+When the full target is likely, the wait is the time to reach it, rounded up to
+whole minutes and capped at the maximum. Validate these defaults with an operator
+before using the advice in service.
 
 For stops whose entire lookback contains only count snapshots, the original rule remains
 available. It requires 10 same-hour samples, subtracts current occupancy from the average

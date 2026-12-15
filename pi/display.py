@@ -1,6 +1,7 @@
 """Raspberry Pi -> Arduino link (INT-02).
 
-Protocol (one line, '\n' terminated):   DISP,<current>,<potential>,<wait_min>
+Protocol (one line, '\n' terminated): DISP,<current>,<potential>,<wait_min>
+During a bus visit: WAIT,<current>,<potential>,<seconds> (0 = wait complete).
   integers; the literal NA means "unknown".  Arduino answers ACK or ERR.
 No ACK within 500 ms -> retry up to 3 times, then log "display fault".
 """
@@ -22,6 +23,8 @@ class ArduinoDisplay:
     def __init__(self, port="/dev/ttyACM0", baud=9600, enabled=True):
         self.port, self.baud, self.enabled = port, baud, enabled
         self.ser = None
+        self.legacy = False
+        self.last_rounded = None
         self.lock = threading.Lock()  # main loop and uplink thread both write
 
     def _open(self):
@@ -41,7 +44,26 @@ class ArduinoDisplay:
 
     def show(self, current, potential=None, wait_min=None):
         """Send values to the LCD. Returns True if the Arduino acknowledged."""
-        line = format_disp(current, potential, wait_min)
+        self.last_rounded = None
+        return bool(self._send(format_disp(current, potential, wait_min)))
+
+    def show_wait(self, current, potential, seconds):
+        if not self.legacy:
+            line = format_disp(current, potential, seconds).replace("DISP,", "WAIT,", 1)
+            ok = self._send(line)
+            if ok is not None:
+                return ok
+            print("[display] WAIT unsupported. Showing rounded minutes until the Uno is updated.")
+            self.legacy = True
+        rounded = format_disp(current, potential, (seconds + 59) // 60)
+        if self.last_rounded != rounded:
+            if not self._send(rounded):
+                return False
+            self.last_rounded = rounded
+        return True
+
+    def _send(self, line):
+        """Only an explicit ERR means unsupported. A timeout still needs retries."""
         if not self.enabled:
             print(f"[LCD] {line.strip()}")
             return True
@@ -57,7 +79,7 @@ class ArduinoDisplay:
                         return True
                     if reply == "ERR":
                         print(f"[display] Arduino rejected message: {line.strip()}")
-                        return False
+                        return None
                     print(f"[display] no ACK (attempt {attempt}/{MAX_ATTEMPTS})")
                 print("[display] display fault")
             except Exception as exc:

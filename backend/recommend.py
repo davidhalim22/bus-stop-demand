@@ -82,11 +82,14 @@ def suggest(records, now_utc, current_count, tz_offset_hours=DEFAULT_TZ_OFFSET_H
         elif not rate:
             result["reason"] = "no arrivals during the observed time"
         else:
-            wait = min(target / rate, max_wait)
             expected = min(target, rate * max_wait)
-            # The LCD has whole minutes and passengers. Never overstate a capped estimate.
-            result.update(suggested_wait_min=max(1, math.ceil(round(wait, 9))),
-                          potential_passengers=math.floor(round(expected, 9)),
+            potential = math.floor(round(expected, 9))
+            # Scale the wait by the fraction of the target forecast over the full
+            # window. At busy stops the target may be reached sooner.
+            wait_budget = math.ceil(max_wait * potential / target)
+            minutes_to_target = max(1, math.ceil(round(target / rate, 9)))
+            result.update(suggested_wait_min=min(wait_budget, minutes_to_target),
+                          potential_passengers=potential,
                           expected_arrivals=round(expected, 4))
         return result
 

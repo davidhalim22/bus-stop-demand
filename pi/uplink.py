@@ -8,6 +8,7 @@ Queue holds at most 100 records (oldest dropped) and is saved to disk, so it sur
 """
 import json
 import threading
+import time
 from collections import deque
 from datetime import datetime, timezone
 from pathlib import Path
@@ -42,6 +43,7 @@ class Uplink:
         timeout=3,
         http_post=_default_post,
         http_get=_default_get,
+        driver=None,
     ):
         self.base = backend_url.rstrip("/") if backend_url else ""
         self.stop_id = stop_id
@@ -52,6 +54,10 @@ class Uplink:
         self.queue = deque(maxlen=max_queue)
         self.latest_count = 0
         self.thread = None
+        self.driver = driver
+        self.driver_thread = None
+        self.server_origin = None
+        self.boarding_side = None
         self.lock = threading.Lock()
         self.wake = threading.Event()
         self.stop_flag = threading.Event()
@@ -74,11 +80,27 @@ class Uplink:
             print(f"[uplink] could not save queue: {exc}")
 
     # ---- public API ----
-    def submit(self, count, observed_at=None, *, entries=None, exits=None, observed_seconds=None):
-        rec = {"stop_id": self.stop_id, "count": int(count), "observed_at": observed_at or utc_now_iso(),
+    def timestamp(self, captured_at=None):
+        # A Pi booted without internet can have stale UTC. Use the laptop clock
+        # for new observations without changing system time or queued records.
+        origin = self.server_origin
+        # Retain fractions of a second to order exits against driver clicks.
+        if origin is None:
+            origin = time.time() - time.monotonic()
+        now = datetime.fromtimestamp(origin + (time.monotonic() if captured_at is None else captured_at),
+                                     timezone.utc)
+        return now.isoformat().replace("+00:00", "Z")
+
+    def submit(self, count, observed_at=None, *, entries=None, exits=None, observed_seconds=None,
+               left_exits=None, right_exits=None, exit_wait_ms=None):
+        rec = {"stop_id": self.stop_id, "count": int(count), "observed_at": observed_at or self.timestamp(),
                "event_id": uuid4().hex}
         if entries is not None:
             rec.update(entries=entries, exits=exits, observed_seconds=observed_seconds)
+            if left_exits is not None or right_exits is not None:
+                rec.update(left_exits=left_exits, right_exits=right_exits)
+                if exit_wait_ms is not None:
+                    rec["exit_wait_ms"] = exit_wait_ms
         with self.lock:
             if len(self.queue) == self.queue.maxlen:
                 print("[uplink] queue full, dropping oldest observation")
@@ -118,7 +140,7 @@ class Uplink:
             r = self.http_get(
                 self.base + "/api/recommendation",
                 params={"stop_id": self.stop_id, "current": self.latest_count if current is None else current,
-                        "at": utc_now_iso()},
+                        "at": self.timestamp()},
                 timeout=self.timeout,
             )
             if r.status_code != 200:
@@ -145,13 +167,46 @@ class Uplink:
             if self.on_recommendation and not self.stop_flag.is_set():
                 self.on_recommendation(current, potential, wait)
 
+    def _driver_worker(self):
+        # Independent of queue flushing and the slower forecast refresh.
+        offline = False
+        while not self.stop_flag.is_set():
+            try:
+                result = self.http_post(
+                    self.base + "/api/wait",
+                    json={"action": "sync", "stop_id": self.stop_id, "count": self.driver.live_count(),
+                          "directional_exits": True, "timed_exits": True},
+                    timeout=2,
+                )
+                if result.status_code != 200:
+                    raise ValueError(f"HTTP {result.status_code}")
+                if not self.stop_flag.is_set():
+                    data = result.json()
+                    self.server_origin = data["server_time"] - time.monotonic()
+                    self.boarding_side = data.get("boarding_side")
+                    self.driver.sync(data)
+            except Exception as exc:
+                # The display keeps its own deadline until we reconnect.
+                if not offline:
+                    print(f"[driver] sync unavailable ({type(exc).__name__}), retrying")
+                offline = True
+            else:
+                offline = False
+            self.stop_flag.wait(1)
+
     def start(self):
-        if self.base:
-            self.thread = threading.Thread(target=self._worker, daemon=True)
-            self.thread.start()
+        if not self.base:
+            return
+        self.thread = threading.Thread(target=self._worker, daemon=True)
+        self.thread.start()
+        if self.driver is not None:
+            self.driver_thread = threading.Thread(target=self._driver_worker, daemon=True)
+            self.driver_thread.start()
 
     def stop(self):
         self.stop_flag.set()
         self.wake.set()
         if self.thread:
             self.thread.join(timeout=self.timeout + 1)
+        if self.driver_thread:
+            self.driver_thread.join(timeout=3)
