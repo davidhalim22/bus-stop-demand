@@ -1,0 +1,98 @@
+BUS STOP DEMO   |   Raspberry Pi 4 and Windows laptop
+
+COPY THE CAMERA UPDATE ONCE
+
+Stop the running Pi program with Ctrl+C. In Windows PowerShell run this
+single command. It replaces the Pi code and config with the laptop copy.
+Enter your Pi password in PowerShell and wait for the transfer to finish.
+
+   scp -r -o HostKeyAlias=raspberrypi.local "$HOME\Downloads\bus-stop-demand\pi" admin@192.168.1.9:bus-stop-demand/
+
+START EACH TIME
+
+1. Connect the webcam and Arduino to the Pi. Connect the Pi's Ethernet cable
+   to the same laptop USB adapter. Power the Pi and wait about a minute.
+   Leave Wi-Fi sharing off. You can use the cable without internet.
+
+2. In Windows PowerShell, sign in with your Pi password.
+
+   ssh -o HostKeyAlias=raspberrypi.local admin@192.168.1.9
+
+3. When you see admin@raspberrypi, run this on the Pi.
+
+   cd ~/bus-stop-demand
+
+4. Choose A or B below. Keep the terminal open while the program runs.
+   Use the camera and dashboard only on a trusted network. They have no login.
+
+A   CAMERA AND LCD TEST   |   No laptop server needed
+
+On the Pi, run this as one command.
+
+   python3 -m pi.main --source 0 --offline --queue-path demo-queue.json --stream --allow-camera
+
+After the stream starts, open this address in the laptop browser.
+
+   http://192.168.1.9:8081/video?view=camera
+
+Look for "[detector] NanoDet, counting point: center" at startup. The teal
+outline follows the whole frame. Show your head, shoulders and torso. Wait for
+three clear frames. Try stepping out, then back in from each side.
+Green boxes qualify for counting. The dot is the middle of the visible box.
+Orange means outside the area or low confidence. An ACK in the Pi terminal
+means the Arduino acknowledged a display update. Check the LCD visually too.
+The --offline option skips the dashboard and saves test counts separately.
+Press Ctrl+C on the Pi before switching to B.
+
+B   FULL DEMO   |   Laptop dashboard, Pi, webcam and LCD
+
+One-time preparation before going offline
+Skip this if the project's .venv already has Flask. On a fresh laptop run
+these once in a second Windows PowerShell window with internet access.
+
+   Set-Location "$HOME\Downloads\bus-stop-demand"
+   python -m venv .venv
+   .\.venv\Scripts\python.exe -m pip install -r requirements-backend.txt
+
+Each full demo
+In a separate laptop PowerShell window, run these and leave it open.
+
+   Set-Location "$HOME\Downloads\bus-stop-demand"
+   $env:BUS_DB = "demo.db"
+   .\.venv\Scripts\python.exe -m backend.app
+
+On the Pi, check that the laptop responds. Expect a status of ok.
+
+   curl --max-time 5 http://192.168.1.10:5000/api/health
+
+Then run the following on the Pi. Leave out --offline so counts reach
+the laptop over Ethernet, even with Wi-Fi off.
+
+   python3 -m pi.main --source 0 --stream --allow-camera --queue-path full-demo-queue.json
+
+Open http://localhost:5000 on the laptop. Select STOP-A. In Live camera,
+enter http://192.168.1.9:8081 and choose Camera, then Start camera view.
+If you still see HOG or YOLO, check that you copied the updated pi folder
+including config.json and models, then restart the Pi program.
+
+SHUT DOWN
+
+Press Ctrl+C in each window running a program. At the Pi prompt, run
+
+   sudo poweroff
+
+The SSH connection will close. Wait for shutdown to finish before removing
+power. Next time, start at step 1. No need to re-upload the Arduino sketch.
+
+CHECK THE SAVED CONNECTION
+
+On the Pi, these should show bus-demo, then yes and 192.168.1.9/30.
+
+   nmcli -g GENERAL.CONNECTION device show eth0
+   nmcli -g connection.autoconnect,ipv4.addresses connection show bus-demo
+
+If SSH fails after startup, check the cable and run this in Windows PowerShell.
+
+   Test-NetConnection 192.168.1.9 -Port 22
+
+Look for Ethernet 2, source 192.168.1.10 and TcpTestSucceeded True.

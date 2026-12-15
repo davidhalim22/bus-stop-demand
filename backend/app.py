@@ -7,6 +7,7 @@ FR-02   GET  /api/counts          read stored records back (for verification)
 
 Run:  python -m backend.app          (listens on 0.0.0.0:5000)
 """
+import math
 import os
 from datetime import datetime, timedelta, timezone
 
@@ -18,6 +19,12 @@ from . import db, recommend
 def create_app(db_path=None, tz_offset_hours=None):
     app = Flask(__name__)
     app.config["DB_PATH"] = str(db_path or os.environ.get("BUS_DB") or db.DEFAULT_DB)
+    for key, default, maximum in (("TARGET_PASSENGERS", 4, 100), ("MAX_WAIT_MIN", 5, 99),
+                                  ("MIN_OBSERVATION_MINUTES", 10, 60 * recommend.LOOKBACK_DAYS)):
+        value = int(os.environ.get(key, default))
+        if not 1 <= value <= maximum:
+            raise ValueError(f"{key} must be in 1..{maximum}")
+        app.config[key] = value
     app.config["TZ_OFFSET"] = (
         tz_offset_hours
         if tz_offset_hours is not None
@@ -78,9 +85,27 @@ def create_app(db_path=None, tz_offset_hours=None):
         except (ValueError, TypeError):
             return bad("observed_at must be an ISO-8601 timestamp")
 
-        record_id = db.insert_count(
-            app.config["DB_PATH"], stop_id.strip(), count, recommend.to_iso_z(observed)
-        )
+        movement = ("entries", "exits", "observed_seconds")
+        if any(k in data for k in movement):
+            entries, exits, seconds = (data.get(k) for k in movement)
+            if any(type(n) is not int or not 0 <= n <= 100 for n in (entries, exits)):
+                return bad("entries and exits must be integers between 0 and 100")
+            if entries > count or count + exits - entries > 100:
+                return bad("impossible occupancy transition")
+            if (type(seconds) not in (int, float) or not 0 <= seconds <= 86400
+                    or not math.isfinite(seconds)):
+                return bad("observed_seconds must be between 0 and 86400")
+        event_id = data.get("event_id")
+        if event_id is not None and (not isinstance(event_id, str) or
+                                     not event_id.strip() or len(event_id) > 64):
+            return bad("invalid event_id")
+        try:
+            record_id = db.insert_count(
+                app.config["DB_PATH"], stop_id.strip(), count, recommend.to_iso_z(observed),
+                event_id=event_id, **{k: data.get(k) for k in movement}
+            )
+        except ValueError as exc:
+            return bad(str(exc))
         return jsonify({"id": record_id}), 201
 
     # ---------- FR-02 (read back) ----------
@@ -106,14 +131,16 @@ def create_app(db_path=None, tz_offset_hours=None):
             days = max(1, min(int(request.args.get("days", 7)), 90))
         except ValueError:
             return bad("days must be an integer")
-        since = recommend.to_iso_z(datetime.now(timezone.utc) - timedelta(days=days))
-        rows = db.fetch_counts(app.config["DB_PATH"], stop_id, since_iso=since)
+        now = datetime.now(timezone.utc)
+        since = now - timedelta(days=days)
+        rows = db.fetch_counts(app.config["DB_PATH"], stop_id, since_iso=recommend.to_iso_z(since),
+                               until_iso=recommend.to_iso_z(now))
         return jsonify(
             {
                 "stop_id": stop_id,
                 "days": days,
                 "tz_offset_hours": app.config["TZ_OFFSET"],
-                "hours": recommend.hourly_trend(rows, app.config["TZ_OFFSET"]),
+                "hours": recommend.hourly_trend(rows, app.config["TZ_OFFSET"], since),
             }
         )
 
@@ -137,12 +164,18 @@ def create_app(db_path=None, tz_offset_hours=None):
             current = int(current)
         except ValueError:
             return bad("current must be an integer")
+        if not 0 <= current <= 100:
+            return bad("current must be between 0 and 100")
 
         since = recommend.to_iso_z(now - timedelta(days=recommend.LOOKBACK_DAYS))
         rows = db.fetch_counts(
             app.config["DB_PATH"], stop_id, since_iso=since, until_iso=recommend.to_iso_z(now)
         )
-        out = recommend.suggest(rows, now, current, app.config["TZ_OFFSET"])
+        out = recommend.suggest(
+            rows, now, current, app.config["TZ_OFFSET"],
+            target=app.config["TARGET_PASSENGERS"], max_wait=app.config["MAX_WAIT_MIN"],
+            min_minutes=app.config["MIN_OBSERVATION_MINUTES"],
+        )
         out["stop_id"] = stop_id
         out["current_count"] = current
         return jsonify(out)

@@ -62,8 +62,8 @@
       </div>
       <div class="row">
         <div class="seg" id="cam-view">
-          <button data-v="camera" class="on">Camera</button>
-          <button data-v="boxes">Privacy (boxes only)</button>
+          <button data-v="boxes" class="on">Boxes only</button>
+          <button data-v="camera">Camera</button>
         </div>
         <input id="cam-url" type="text" aria-label="Camera stream address">
       </div>
@@ -87,9 +87,9 @@
           <button id="dn">- person leaves</button>
         </div>
       </div>
-      <small>These buttons simulate the camera and store a real record.</small>
+      <small>These buttons save count-only snapshots. Simulated changes are excluded from the measured arrival rate.</small>
       <table>
-        <thead><tr><th>Time</th><th>People</th></tr></thead>
+        <thead><tr><th>Time</th><th>People</th><th>Entries</th><th>Exits</th></tr></thead>
         <tbody id="rows"></tbody>
       </table>
     </section>

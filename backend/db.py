@@ -9,6 +9,10 @@ CREATE TABLE IF NOT EXISTS counts (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
     stop_id     TEXT    NOT NULL,
     count       INTEGER NOT NULL CHECK (count BETWEEN 0 AND 100),
+    entries     INTEGER,
+    exits       INTEGER,
+    observed_seconds REAL,
+    event_id    TEXT,
     observed_at TEXT    NOT NULL,   -- ISO-8601 UTC, e.g. 2026-12-04T01:30:00Z
     received_at TEXT    NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now'))
 );
@@ -27,18 +31,37 @@ def init_db(db_path=None):
     try:
         with conn:
             conn.executescript(SCHEMA)
+            # Upgrade existing count-only databases in place. NULL means unknown,
+            # distinct from a measured interval with zero arrivals.
+            existing = {r["name"] for r in conn.execute("PRAGMA table_info(counts)")}
+            for name, kind in (("entries", "INTEGER"), ("exits", "INTEGER"),
+                               ("observed_seconds", "REAL"), ("event_id", "TEXT")):
+                if name not in existing:
+                    conn.execute(f"ALTER TABLE counts ADD COLUMN {name} {kind}")
+            conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_event "
+                         "ON counts(stop_id, event_id)")
     finally:
         conn.close()
 
 
-def insert_count(db_path, stop_id, count, observed_at_iso):
+def insert_count(db_path, stop_id, count, observed_at_iso, *, entries=None,
+                 exits=None, observed_seconds=None, event_id=None):
     conn = connect(db_path)
     try:
         with conn:
             cur = conn.execute(
-                "INSERT INTO counts (stop_id, count, observed_at) VALUES (?, ?, ?)",
-                (stop_id, count, observed_at_iso),
+                "INSERT INTO counts (stop_id, count, observed_at, entries, exits, observed_seconds, event_id) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(stop_id, event_id) DO NOTHING",
+                (stop_id, count, observed_at_iso, entries, exits, observed_seconds, event_id),
             )
+            if not cur.rowcount:  # ACK lost after commit, a queued record was retried
+                row = conn.execute(
+                    "SELECT id, count, observed_at, entries, exits, observed_seconds "
+                    "FROM counts WHERE stop_id=? AND event_id=?", (stop_id, event_id)
+                ).fetchone()
+                if tuple(row)[1:] != (count, observed_at_iso, entries, exits, observed_seconds):
+                    raise ValueError("event_id already used for different data")
+                return row["id"]
             return cur.lastrowid
     finally:
         conn.close()
@@ -46,7 +69,8 @@ def insert_count(db_path, stop_id, count, observed_at_iso):
 
 def fetch_counts(db_path, stop_id, since_iso=None, until_iso=None, limit=None):
     """Return rows (oldest first) for one stop, optionally limited to a time window."""
-    sql = "SELECT id, stop_id, count, observed_at FROM counts WHERE stop_id = ?"
+    sql = ("SELECT id, stop_id, count, observed_at, entries, exits, observed_seconds "
+           "FROM counts WHERE stop_id = ?")
     args = [stop_id]
     if since_iso:
         sql += " AND observed_at >= ?"

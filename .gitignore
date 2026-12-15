@@ -6,6 +6,11 @@ __pycache__/
 # Local data (generated at runtime)
 *.db
 queue.json
+queue.json.tmp
+demo-queue.json
+demo-queue.json.tmp
+node_modules/
+/build/uno/
 
 # Model weights downloaded by YOLO
 *.pt

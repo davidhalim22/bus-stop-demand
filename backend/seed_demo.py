@@ -22,12 +22,19 @@ def main(days=14, db_path=None, seed=42):
     now = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0)
     n = 0
     for stop, busy in (("STOP-A", 1.0), ("STOP-B", 1.6)):
+        previous = None
         for d in range(days, 0, -1):
             for minutes in range(0, 24 * 60, 10):
                 t = now - timedelta(days=d) + timedelta(minutes=minutes)
                 hour = recommend.local_hour(t)
                 count = min(100, max(0, demand(hour, busy) + random.randint(-1, 1)))
-                db.insert_count(db_path, stop, count, recommend.to_iso_z(t))
+                # Simulate turnover as well as changes in the number waiting.
+                turnover = random.randint(0, min(count, previous or 0))
+                delta = count - previous if previous is not None else 0
+                db.insert_count(db_path, stop, count, recommend.to_iso_z(t),
+                                entries=turnover + max(delta, 0), exits=turnover + max(-delta, 0),
+                                observed_seconds=600 if previous is not None else 0)
+                previous = count
                 n += 1
     print(f"Seeded {n} records into {db_path or db.DEFAULT_DB}")
 

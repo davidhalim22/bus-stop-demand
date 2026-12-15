@@ -13,23 +13,23 @@ from urllib.parse import parse_qs, urlparse
 import cv2
 import numpy as np
 
-from .counter import point_in_polygon
+from .counter import counting_point, point_in_polygon
 
 GREEN, ORANGE, TEAL = (80, 200, 80), (0, 140, 255), (143, 157, 42)   # BGR colours
 
 
-def annotate(base, roi, boxes, raw, stable):
+def annotate(base, roi, boxes, raw, stable, anchor="feet", min_confidence=0):
     """Draw the waiting area, every detection and the counts on a copy of `base`."""
     img = base.copy()
     h, w = img.shape[:2]
-    poly = [(int(x * w), int(y * h)) for x, y in roi]
+    poly = [(min(int(x * w), w - 1), min(int(y * h), h - 1)) for x, y in roi]
     cv2.polylines(img, [np.array(poly)], True, TEAL, 2)
     for (x, y, bw, bh, conf) in boxes:
-        foot = (int(x + bw / 2), int(y + bh))
-        counted = point_in_polygon(foot[0], foot[1], poly)   # same rule as the counter
+        px, py = counting_point(x, y, bw, bh, anchor)
+        counted = conf >= min_confidence and point_in_polygon(px / w, py / h, roi)
         color = GREEN if counted else ORANGE
-        cv2.rectangle(img, (x, y), (x + bw, y + bh), color, 2)
-        cv2.circle(img, foot, 4, color, -1)
+        cv2.rectangle(img, (x, y), (min(x + bw, w - 1), min(y + bh, h - 1)), color, 2)
+        cv2.circle(img, (int(px), int(py)), 4, color, -1)
         cv2.putText(img, f"{conf:.2f}", (x, max(12, y - 5)), cv2.FONT_HERSHEY_SIMPLEX, 0.5, color, 1)
     cv2.putText(img, f"in area: {raw}   counted: {stable}", (10, 28),
                 cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 255, 255), 2)
@@ -59,7 +59,9 @@ class FrameHub:
         def enc(im):
             return cv2.imencode(".jpg", im, [cv2.IMWRITE_JPEG_QUALITY, quality])[1].tobytes()
 
-        frames = {"camera": enc(camera_img), "boxes": enc(boxes_img)}
+        frames = {"boxes": enc(boxes_img)}
+        if camera_img is not None:
+            frames["camera"] = enc(camera_img)
         with self.cond:
             self.jpegs = frames
             self.seq += 1
@@ -72,15 +74,16 @@ class FrameHub:
             return self.seq, self.jpegs.get(view)
 
 
-def make_handler(hub):
+def make_handler(hub, allow_camera=False):
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *args):
             pass
 
         def do_GET(self):
             url = urlparse(self.path)
-            view = parse_qs(url.query).get("view", ["camera"])[0]
-            view = view if view in ("camera", "boxes") else "camera"
+            view = parse_qs(url.query).get("view", ["boxes"])[0]
+            if view != "boxes" and not (view == "camera" and allow_camera):
+                return self.send_error(403, "camera images disabled")
             if url.path == "/video":
                 return self._video(view)
             if url.path == "/snapshot":
@@ -119,7 +122,7 @@ def make_handler(hub):
     return Handler
 
 
-def serve(hub, port=8081):
-    server = ThreadingHTTPServer(("0.0.0.0", port), make_handler(hub))
+def serve(hub, port=8081, allow_camera=False):
+    server = ThreadingHTTPServer(("0.0.0.0", port), make_handler(hub, allow_camera))
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return server

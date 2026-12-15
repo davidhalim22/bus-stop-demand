@@ -35,13 +35,22 @@ class CounterTests(unittest.TestCase):
         self.assertEqual([e for e in events if e is not None], [2, 3, 1])
 
     def test_count_never_negative_or_above_100(self):
-        c = OccupancyCounter(SQUARE)
+        c = OccupancyCounter(SQUARE, window=1)
         many = [(40, 30, 20, 40, 0.9)] * 150
-        self.assertEqual(c.count_in_roi(many, 100, 100), 100)
-        self.assertEqual(c.count_in_roi([], 100, 100), 0)
+        self.assertEqual(c.update(c.count_in_roi(many[:4], 100, 100)), 4)
+        self.assertIsNone(c.update(c.count_in_roi(many, 100, 100)))
+        self.assertEqual(c.stable, 4)
+        self.assertEqual(c.update(c.count_in_roi(many[:100], 100, 100)), 100)
+        self.assertEqual(c.update(c.count_in_roi([], 100, 100)), 0)
 
 
 class DetectorTests(unittest.TestCase):
+    def test_torso_fragment_does_not_count_twice_or_hide_a_neighbour(self):
+        person = (10, 10, 120, 130, 0.85)
+        partial = (5, 15, 35, 115, 0.5)
+        neighbour = (105, 15, 60, 120, 0.75)
+        self.assertEqual(nms([partial, neighbour, person], suppress_parts=True), [person, neighbour])
+
     def test_nms_removes_duplicate_box_of_same_person(self):
         a = (10, 10, 50, 100, 0.9)
         dup = (12, 11, 50, 100, 0.6)

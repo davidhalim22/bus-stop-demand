@@ -3,9 +3,11 @@
   "backend_url": "http://192.168.1.10:5000",
   "serial_port": "/dev/ttyACM0",
   "baud": 9600,
-  "detector": "yolo",
+  "detector": "nanodet",
   "min_confidence": 0.4,
+  "min_person_height": 0.15,
   "smoothing_frames": 3,
   "heartbeat_seconds": 300,
-  "roi": [[0.05, 0.35], [0.95, 0.35], [0.95, 0.98], [0.05, 0.98]]
+  "count_anchor": "center",
+  "roi": [[0, 0], [1, 0], [1, 1], [0, 1]]
 }

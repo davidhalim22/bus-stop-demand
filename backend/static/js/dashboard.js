@@ -101,14 +101,19 @@ function renderStats(rec, hour) {
   $('ctx').textContent = state.live
     ? `Live · ${pad(hour)}:00`
     : `What-if · ${pad(hour)}:00 · ${rec.current_count} people`;
-  $('note').textContent = pot == null
-    ? 'No suggestion: ' + (rec.reason || 'no data')
-    : `Typical at ${pad(rec.hour_local)}:00 is ${rec.typical_count} people (${rec.samples} records).`;
+  if (pot == null) {
+    $('note').textContent = 'No suggestion. ' + (rec.reason || 'No data');
+  } else if (rec.method === 'arrival_rate') {
+    $('note').textContent = `${rec.arrivals_per_minute.toFixed(2)} arrivals/min over ${rec.observation_minutes.toFixed(1)} observed minutes at this hour. ` +
+      `Target +${rec.target_passengers} within ${rec.max_wait_min} min. Expected arrivals ${rec.expected_arrivals.toFixed(2)}.`;
+  } else {
+    $('note').textContent = `Occupancy estimate from ${rec.samples} snapshots. Typical count at ${pad(rec.hour_local)}:00 is ${rec.typical_count}.`;
+  }
 }
 
 /** Same two lines the Arduino prints on the real 16x2 LCD. */
 function renderLcd(rec) {
-  const row0 = `Now:${rec.current_count} Soon:${fmtPotential(rec.potential_passengers)}`;
+  const row0 = `Now:${rec.current_count} Soon:${fmtPotential(rec.potential_passengers)}`.replace('100 Soon:+100', '100 Soon+100');
   const row1 = `Wait: ${fmtWait(rec.suggested_wait_min)}`;
   $('lcd').textContent = row0.padEnd(16) + '\n' + row1.padEnd(16);
 }
@@ -128,9 +133,11 @@ function renderTip(defaultHour) {
 function renderRecords() {
   const rows = state.recent.map(r => {
     const time = new Date(r.observed_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-    return `<tr><td>${time}</td><td>${r.count}</td></tr>`;
+    return `<tr><td>${time}</td><td>${r.count}</td><td>${r.entries ?? '–'}</td><td>${r.exits ?? '–'}</td></tr>`;
   });
-  $('rows').innerHTML = rows.join('') || '<tr><td colspan="2" class="mut">No records yet</td></tr>';
+  $('rows').innerHTML = rows.join('') || '<tr><td colspan="4" class="mut">No records yet</td></tr>';
+  $('up').disabled = state.latest >= 100;
+  $('dn').disabled = state.latest <= 0;
 }
 
 function renderStatus(online) {
@@ -163,7 +170,8 @@ function backToLive() {
 
 /** Simulated camera: person enters (+1) or leaves (-1). */
 async function simulateCamera(delta) {
-  const count = Math.max(0, Math.min(100, state.latest + delta));
+  const count = state.latest + delta;
+  if (count < 0 || count > 100) return;
   try { await Api.postCount(state.stop, count); } catch (err) { /* shown by the status pill */ }
   refresh();
 }

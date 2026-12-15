@@ -17,7 +17,7 @@ const Camera = (() => {
     img.hidden = false;
     img.src = `${base()}/video?view=${view()}&t=${Date.now()}`;   // t= avoids a cached stream
     toggle.textContent = 'Stop camera view';
-    msg.textContent = 'Green box = person counted (feet inside the teal waiting area). Orange = detected but outside it.';
+    msg.textContent = 'The teal outline marks the counting area. Green boxes qualify for counting. Orange boxes are outside the area or uncertain. The count updates after confirmation.';
   }
 
   function stop() {
@@ -31,7 +31,9 @@ const Camera = (() => {
 
   img.onerror = () => {
     if (!active) return;
-    msg.textContent = `Can't reach ${base()}/video - is pi.main running with --stream? Retrying...`;
+    msg.textContent = view() === 'camera'
+      ? 'Camera unavailable. Use boxes only or explicitly enable --stream --allow-camera on the Pi.'
+      : 'Stream unavailable. Run pi.main with --stream. Retrying…';
     retryTimer = setTimeout(() => active && start(), 3000);
   };
 

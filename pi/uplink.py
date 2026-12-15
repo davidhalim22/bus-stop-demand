@@ -11,6 +11,7 @@ import threading
 from collections import deque
 from datetime import datetime, timezone
 from pathlib import Path
+from uuid import uuid4
 
 
 def _default_post(url, **kw):
@@ -50,6 +51,7 @@ class Uplink:
         self.http_post, self.http_get = http_post, http_get
         self.queue = deque(maxlen=max_queue)
         self.latest_count = 0
+        self.thread = None
         self.lock = threading.Lock()
         self.wake = threading.Event()
         self.stop_flag = threading.Event()
@@ -65,14 +67,21 @@ class Uplink:
 
     def _save(self):
         try:
-            self.queue_path.write_text(json.dumps(list(self.queue)))
+            temp = self.queue_path.with_name(self.queue_path.name + ".tmp")
+            temp.write_text(json.dumps(list(self.queue)))
+            temp.replace(self.queue_path)
         except OSError as exc:
             print(f"[uplink] could not save queue: {exc}")
 
     # ---- public API ----
-    def submit(self, count, observed_at=None):
-        rec = {"stop_id": self.stop_id, "count": int(count), "observed_at": observed_at or utc_now_iso()}
+    def submit(self, count, observed_at=None, *, entries=None, exits=None, observed_seconds=None):
+        rec = {"stop_id": self.stop_id, "count": int(count), "observed_at": observed_at or utc_now_iso(),
+               "event_id": uuid4().hex}
+        if entries is not None:
+            rec.update(entries=entries, exits=exits, observed_seconds=observed_seconds)
         with self.lock:
+            if len(self.queue) == self.queue.maxlen:
+                print("[uplink] queue full, dropping oldest observation")
             self.queue.append(rec)
             self.latest_count = int(count)
             self._save()
@@ -103,18 +112,23 @@ class Uplink:
                     self.queue.popleft()
                 self._save()
 
-    def fetch_recommendation(self):
+    def fetch_recommendation(self, current=None):
         """INT-03. Returns (potential, wait_min) - either may be None (shown as NA)."""
         try:
             r = self.http_get(
                 self.base + "/api/recommendation",
-                params={"stop_id": self.stop_id, "current": self.latest_count},
+                params={"stop_id": self.stop_id, "current": self.latest_count if current is None else current,
+                        "at": utc_now_iso()},
                 timeout=self.timeout,
             )
             if r.status_code != 200:
                 return None, None
             data = r.json()
-            return data.get("potential_passengers"), data.get("suggested_wait_min")
+            potential, wait = data["potential_passengers"], data["suggested_wait_min"]
+            if (type(potential) is int and 0 <= potential <= 100
+                    and type(wait) is int and 0 <= wait <= 99):
+                return potential, wait
+            return None, None
         except Exception:
             return None, None
 
@@ -123,15 +137,21 @@ class Uplink:
         while not self.stop_flag.is_set():
             self.wake.wait(self.retry_sec)
             self.wake.clear()
+            if self.stop_flag.is_set():
+                break
             self.flush_once()
-            potential, wait = self.fetch_recommendation()
-            if self.on_recommendation:
-                self.on_recommendation(potential, wait)
+            current = self.latest_count
+            potential, wait = self.fetch_recommendation(current)
+            if self.on_recommendation and not self.stop_flag.is_set():
+                self.on_recommendation(current, potential, wait)
 
     def start(self):
         if self.base:
-            threading.Thread(target=self._worker, daemon=True).start()
+            self.thread = threading.Thread(target=self._worker, daemon=True)
+            self.thread.start()
 
     def stop(self):
         self.stop_flag.set()
         self.wake.set()
+        if self.thread:
+            self.thread.join(timeout=self.timeout + 1)

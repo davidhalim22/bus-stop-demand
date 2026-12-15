@@ -8,7 +8,7 @@ import threading
 import time
 
 ACK_TIMEOUT_S = 0.5
-MAX_ATTEMPTS = 3
+MAX_ATTEMPTS = 4  # first transmission plus three retries
 
 
 def format_disp(current, potential, wait_min):
@@ -27,8 +27,17 @@ class ArduinoDisplay:
     def _open(self):
         import serial  # pip install pyserial
 
-        self.ser = serial.Serial(self.port, self.baud, timeout=ACK_TIMEOUT_S)
+        self.ser = serial.Serial(self.port, self.baud, timeout=ACK_TIMEOUT_S,
+                                 write_timeout=ACK_TIMEOUT_S)
         time.sleep(2.0)  # Arduino Uno resets when the port opens
+
+    def connect(self):
+        """Allow the board to reset before timing the first occupancy change."""
+        if self.enabled:
+            try:
+                self._open()
+            except Exception as exc:
+                print(f"[display] display fault: {exc}")
 
     def show(self, current, potential=None, wait_min=None):
         """Send values to the LCD. Returns True if the Arduino acknowledged."""
@@ -52,6 +61,11 @@ class ArduinoDisplay:
                     print(f"[display] no ACK (attempt {attempt}/{MAX_ATTEMPTS})")
                 print("[display] display fault")
             except Exception as exc:
-                self.ser = None  # reopen next time
+                self.close()
                 print(f"[display] display fault: {exc}")
             return False
+
+    def close(self):
+        if self.ser is not None:
+            self.ser.close()
+            self.ser = None

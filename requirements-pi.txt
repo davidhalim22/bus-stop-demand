@@ -1,4 +1,5 @@
-opencv-python>=4.8
+# The bundled fallback requires cv2.HOGDescriptor from OpenCV 4.
+opencv-python>=4.8,<5
 numpy
 requests
 pyserial
